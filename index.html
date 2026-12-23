@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>社會英雄傳說 3D｜第一章：3-1 能源動力谷</title>
+  <meta name="description" content="國小六上社會《社會英雄傳說》第一章「3-1 能源動力谷」全 3D 第三人稱動作複習 RPG：探索四大發電廠、揮劍觸發 QUIZ_FREEZE 答題斬擊、裝備商店與守護 Boss 決戰！">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F766E'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23FACC15' stroke-width='2.5'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='28' font-weight='bold' fill='%23FAF6EE' font-family='sans-serif'%3E3D%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;700;800;900&family=Noto+Serif+TC:wght@700;900&display=swap" rel="stylesheet">
+</head>
+<body>
+  <main class="viewport-shell" id="viewportShell">
+    <canvas id="gameCanvas" aria-label="社會英雄傳說 3D 第一章遊戲畫面"></canvas>
+
+    <!-- Top-Left HUD: Hero Status, Hearts, Level, Coins & Landmarks Progress -->
+    <header class="hud-top-left" aria-label="角色狀態列">
+      <div class="hud-card hero-status-card">
+        <div class="hero-badge" id="hudHeroBadge">朕</div>
+        <div class="hero-meta">
+          <div class="hero-title-row">
+            <span class="hero-name" id="hudHeroName">朕老師</span>
+            <span class="level-chip" id="hudLevel">Lv.1</span>
+          </div>
+          <div class="hearts-row" id="hudHearts" aria-label="生命值"></div>
+          <div class="stats-mini-row">
+            <span class="stat-pill" id="hudCoins">🪙 0</span>
+            <span class="stat-pill" id="hudLandmarks">📖 地標 0/4</span>
+            <span class="stat-pill" id="hudBossState">🛡️ 結界未解</span>
+          </div>
+        </div>
+      </div>
+      <div class="quest-banner" id="hudQuestBanner">
+        🎯 任務：閱讀至少 2 座發電廠地標解除 Boss 結界！
+      </div>
+    </header>
+
+    <!-- Top-Right HUD: Minimap & Utility Controls -->
+    <aside class="hud-top-right" aria-label="小地圖與工具列">
+      <div class="minimap-frame">
+        <canvas id="minimapCanvas" width="168" height="112" aria-label="能源動力谷小地圖"></canvas>
+        <div class="minimap-caption">3-1 能源動力谷</div>
+      </div>
+      <div class="hud-toolbar">
+        <button type="button" class="glass-btn" id="btnCamToggle" aria-label="切換第三人稱追尾或高空俯視鏡頭">🎥 追尾視角</button>
+        <button type="button" class="glass-btn" id="btnCodex" aria-label="開啟知識圖鑑與考前速記">📖 圖鑑</button>
+        <button type="button" class="glass-btn" id="btnShopHud" aria-label="查看裝備背包">🎒 裝備</button>
+        <button type="button" class="glass-btn" id="btnSound" aria-label="切換音效與背景音樂">🔊 音效</button>
+        <button type="button" class="glass-btn" id="btnJoyToggle" aria-label="顯示或隱藏半透明虛擬搖桿">🕹️ 搖桿</button>
+      </div>
+    </aside>
+
+    <!-- Live Toast / Floating Feedback -->
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <!-- Contextual Interact Pill (center-bottom above action buttons) -->
+    <div class="interact-prompt-wrap" id="interactPromptWrap" hidden>
+      <button type="button" class="interact-pill-btn" id="btnInteractPrompt">
+        <span id="interactPromptText">📖 閱讀地標</span>
+        <kbd class="key-badge">F</kbd>
+      </button>
+    </div>
+
+    <!-- Bottom-Left: Semi-Transparent Virtual Analog Joystick -->
+    <div class="touch-joystick-zone" id="joystickZone" aria-label="半透明虛擬類比搖桿">
+      <div class="joystick-base" id="joystickBase">
+        <div class="joystick-crosshair" aria-hidden="true"></div>
+        <div class="joystick-knob" id="joystickKnob"></div>
+      </div>
+      <div class="controls-hint">拖曳移動｜右半螢幕拖曳轉視角｜WASD + 空白鍵</div>
+    </div>
+
+    <!-- Bottom-Right: Semi-Transparent Action Buttons -->
+    <div class="touch-actions-zone" id="actionsZone" aria-label="戰鬥與互動按鍵">
+      <button type="button" class="action-orb action-interact" id="btnTouchInteract" aria-label="互動或對話" hidden>
+        <span aria-hidden="true">💬</span>
+        <span class="action-label">互動</span>
+      </button>
+      <button type="button" class="action-orb action-attack" id="btnTouchAttack" aria-label="揮劍攻擊">
+        <span aria-hidden="true">⚔️</span>
+        <span class="action-label">揮劍</span>
+      </button>
+    </div>
+  </main>
+
+  <!-- 1. Title & Hero Creation Modal -->
+  <dialog id="titleDialog" class="game-dialog title-dialog" closedby="none" aria-labelledby="titleDialogHeading">
+    <div class="dialog-scroll">
+      <div class="title-hero-banner">
+        <span class="chapter-tag">CHAPTER 1 · 3D ADVENTURE</span>
+        <h1 id="titleDialogHeading">社會英雄傳說 3D：能源動力谷</h1>
+        <p class="subtitle">探索 3D 水力、火力、核能與綠能發電廠，用知識揮出會心一擊！</p>
+      </div>
+
+      <section class="picker-section" aria-label="選擇出戰角色">
+        <h2>1. 選擇主角</h2>
+        <div class="hero-cards-grid" id="heroPickerGrid"></div>
+      </section>
+
+      <section class="stats-section" aria-label="分配初始能力值">
+        <div class="stats-header">
+          <h2>2. 均衡能力值（總和 20★）</h2>
+          <button type="button" class="secondary-btn" id="btnRerollStats">🎲 均衡重骰</button>
+        </div>
+        <div class="stats-bars-grid" id="statsBarsGrid"></div>
+      </section>
+
+      <section class="player-id-section" aria-label="冒險者名稱">
+        <label for="playerNicknameInput">冒險者暱稱／座號（選填，將記錄於本機存檔）：</label>
+        <input id="playerNicknameInput" type="text" maxlength="16" placeholder="例如：607-05 小明" autocomplete="nickname">
+      </section>
+
+      <div class="dialog-actions-row">
+        <button type="button" class="primary-cta-btn" id="btnStartAdventure" autofocus>🚀 進入 3D 能源動力谷</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 2. Landmark Knowledge Card Modal -->
+  <dialog id="landmarkDialog" class="game-dialog parchment-dialog" closedby="any" aria-labelledby="landmarkTitle">
+    <div class="dialog-scroll">
+      <div class="landmark-badge-row">
+        <span class="category-chip" id="landmarkCategory">電力與能源</span>
+        <button type="button" class="tts-btn" id="btnSpeakLandmark">🔊 語音朗讀</button>
+      </div>
+      <h1 id="landmarkTitle">水力發電廠</h1>
+      <p class="landmark-summary" id="landmarkSummary"></p>
+      <div class="pros-cons-grid">
+        <div class="info-box pros-box">
+          <h2>✅ 優點與特色</h2>
+          <p id="landmarkPros"></p>
+        </div>
+        <div class="info-box cons-box">
+          <h2>⚠️ 限制與環境代價</h2>
+          <p id="landmarkCons"></p>
+        </div>
+      </div>
+      <div class="exam-tip-box">
+        <strong>📌 考點速記：</strong><span id="landmarkExamTip"></span>
+      </div>
+      <form method="dialog" class="dialog-actions-row">
+        <button type="submit" class="primary-cta-btn" autofocus>收錄圖鑑並繼續冒險</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 3. QUIZ_FREEZE Combat Dialog -->
+  <dialog id="quizDialog" class="game-dialog quiz-dialog" closedby="none" aria-labelledby="quizMonsterName">
+    <div class="dialog-scroll">
+      <div class="quiz-header">
+        <div>
+          <span class="quiz-badge" id="quizMonsterBadge">⚡ QUIZ_FREEZE 聚氣斬擊</span>
+          <h1 id="quizMonsterName">跳電史萊姆</h1>
+        </div>
+        <div class="monster-hp-wrap">
+          <div class="monster-hp-text" id="quizMonsterHpText">HP 45 / 45</div>
+          <div class="hp-track"><div class="hp-fill" id="quizMonsterHpFill"></div></div>
+        </div>
+      </div>
+
+      <div class="charge-meter-wrap">
+        <div class="charge-meter-label" id="quizTimerLabel">⏳ 讀題緩衝中... 2.5s（防盲猜鎖定）</div>
+        <div class="charge-track"><div class="charge-fill" id="quizTimerFill"></div></div>
+      </div>
+
+      <p class="quiz-stem" id="quizStem"></p>
+      <div class="quiz-meta-hint" id="quizEquipHint" hidden></div>
+
+      <div class="quiz-options-list" id="quizOptionsList"></div>
+
+      <div class="quiz-feedback-box" id="quizFeedbackBox" hidden>
+        <p class="feedback-headline" id="quizFeedbackHeadline"></p>
+        <p class="feedback-explain" id="quizFeedbackExplain"></p>
+      </div>
+
+      <div class="dialog-actions-row quiz-footer-row">
+        <button type="button" class="secondary-btn" id="btnUseMagnifier" hidden>🔍 放大鏡錘 50/50</button>
+        <button type="button" class="secondary-btn" id="btnQuizRetreat">🏃 暫時撤退</button>
+        <button type="button" class="primary-cta-btn" id="btnQuizContinue" hidden>繼續戰鬥</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 4. NPC Dialog -->
+  <dialog id="npcDialog" class="game-dialog parchment-dialog" closedby="any" aria-labelledby="npcNameTitle">
+    <div class="dialog-scroll">
+      <span class="category-chip" id="npcRoleChip">角色導引</span>
+      <h1 id="npcNameTitle">補給商阿福</h1>
+      <p class="npc-speech-text" id="npcSpeechText"></p>
+      <div class="dialog-actions-row">
+        <button type="button" class="secondary-btn" id="btnNpcAction" hidden>開啟補給商店</button>
+        <button type="button" class="primary-cta-btn" id="btnNpcNext" autofocus>下一句 ▶</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 5. Shop & Equipment Dialog -->
+  <dialog id="shopDialog" class="game-dialog parchment-dialog" closedby="any" aria-labelledby="shopDialogTitle">
+    <div class="dialog-scroll">
+      <div class="shop-top-row">
+        <div>
+          <span class="category-chip">3-1 能源補給攤</span>
+          <h1 id="shopDialogTitle">科技裝備與補給商店</h1>
+        </div>
+        <div class="shop-top-actions">
+          <div class="shop-coin-pill" id="shopCoinDisplay">🪙 0</div>
+          <form method="dialog"><button type="submit" class="secondary-btn" autofocus aria-label="關閉商店">✕ 關閉</button></form>
+        </div>
+      </div>
+      <div class="shop-heal-bar">
+        <span>❤️ 體力恢復藥水（回復全部愛心）</span>
+        <button type="button" class="secondary-btn" id="btnBuyPotion">🪙 20 購買飲用</button>
+      </div>
+      <div class="shop-items-grid" id="shopItemsGrid"></div>
+      <form method="dialog" class="dialog-actions-row">
+        <button type="submit" class="primary-cta-btn">關閉商店</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 6. Codex & Quick Notes Dialog -->
+  <dialog id="codexDialog" class="game-dialog parchment-dialog" closedby="any" aria-labelledby="codexDialogTitle">
+    <div class="dialog-scroll">
+      <div class="shop-top-row">
+        <div>
+          <span class="category-chip">知識圖鑑</span>
+          <h1 id="codexDialogTitle">能源動力谷・探索手冊</h1>
+        </div>
+        <form method="dialog"><button type="submit" class="secondary-btn" autofocus aria-label="關閉圖鑑">✕ 關閉</button></form>
+      </div>
+      <h2>📍 課本知識地標</h2>
+      <div class="codex-list" id="codexLandmarksList"></div>
+      <h2>💡 考前速記紙條</h2>
+      <div class="codex-list" id="codexNotesList"></div>
+      <form method="dialog" class="dialog-actions-row">
+        <button type="submit" class="primary-cta-btn">返回冒險</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 7. Victory Dialog -->
+  <dialog id="victoryDialog" class="game-dialog parchment-dialog" closedby="any" aria-labelledby="victoryDialogTitle">
+    <div class="dialog-scroll">
+      <span class="category-chip">CHAPTER 1 CLEAR!</span>
+      <h1 id="victoryDialogTitle">🎉 恭喜突破 3-1 能源動力谷！</h1>
+      <p class="subtitle">你已成功喚醒「能源失衡雙子巨像」，理解水力、火力、核能與綠能的平衡之道！</p>
+      <div class="victory-stats-grid" id="victoryStatsGrid"></div>
+      <div class="dialog-actions-row">
+        <button type="button" class="secondary-btn" id="btnVictoryContinueExplore">留在 3D 山谷自由探索</button>
+        <button type="button" class="primary-cta-btn" id="btnVictoryRestart" autofocus>🔄 重新開始新冒險</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

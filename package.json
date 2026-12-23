@@ -1,0 +1,17 @@
+{
+  "name": "social-heroes-3d",
+  "version": "1.0.0",
+  "description": "社會英雄傳說 第一章《3-1 能源動力谷》3D 動作複習 RPG",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "three": "^0.183.2"
+  },
+  "devDependencies": {
+    "vite": "^7.3.1"
+  }
+}
