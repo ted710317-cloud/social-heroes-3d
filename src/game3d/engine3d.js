@@ -12,6 +12,7 @@ import {
 } from '../data/chapter1Data.js';
 import { buildChapter1World, animateWorld, gridToWorld, worldToGrid } from './worldBuilder.js';
 import { createHeroMesh, animateHero, createNpcMesh, createMonsterMesh } from './characters.js';
+import { ART_PATHS, createPixelStandeeMaterial } from './artAssets.js';
 
 export class Engine3D {
   constructor(canvas, callbacks) {
@@ -19,10 +20,10 @@ export class Engine3D {
     this.callbacks = callbacks; // onInteractPrompt, onTriggerLandmark, onTriggerNpc, onOpenShop, onOpenChest, onEnterPortal, onTriggerQuiz, onPlayerHurt, onPickup, onVictoryBoss
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.FogExp2(0xa5d8f3, 0.0085);
+    this.scene.background = new THREE.Color(0x8fd3f4);
+    this.scene.fog = new THREE.FogExp2(0xbbe4f7, 0.0065);
 
-    this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 220);
+    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 220);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -30,16 +31,16 @@ export class Engine3D {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.88);
+    // Warm HD-2D Diorama Lighting
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.95);
     this.scene.add(hemi);
 
-    this.sun = new THREE.DirectionalLight(0xfffbeb, 1.45);
+    this.sun = new THREE.DirectionalLight(0xfff4d6, 1.55);
     this.sun.position.set(22, 34, 20);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 4;
     this.sun.shadow.camera.far = 90;
     const d = 28;
@@ -73,21 +74,20 @@ export class Engine3D {
     // Player state
     const spawnPos = gridToWorld(ZONE_1_PLACEMENTS.spawn.x, ZONE_1_PLACEMENTS.spawn.y);
     this.playerPos = new THREE.Vector3(spawnPos.x, 0, spawnPos.z);
-    this.playerYaw = 0; // 0 faces +Z
+    this.playerYaw = Math.PI; // Start facing camera ('down') so paper-doll character is front-facing!
     this.playerSpeed = 0;
     this.heroMesh = null;
     this.slashTimer = 0;
     this.attackCooldown = 0;
     this.invulnTimer = 0;
 
-    // Camera state (3rd-person chase)
+    // Camera state (HD-2D Miniature Diorama Chase)
     this.cameraMode = 'chase'; // 'chase' | 'overview'
-    this.camYaw = Math.PI; // Looking from -Z toward +Z (behind player facing +Z? Wait: yaw=0 puts camera behind -Z looking +Z)
-    this.camYaw = 0; // camera offset angle around player: offset = (sin(camYaw)*dist, height, -cos(camYaw)*dist) => behind +Z facing!
-    this.camPitch = 0.48; // radians above horizontal
-    this.camDist = 11.2;
-    this.camLookTarget = this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0));
-    this.camCurrentPos = new THREE.Vector3(spawnPos.x, 7, spawnPos.z - 10);
+    this.camYaw = 0;
+    this.camPitch = 0.60;
+    this.camDist = 13.8;
+    this.camLookTarget = this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0));
+    this.camCurrentPos = new THREE.Vector3(spawnPos.x, 9, spawnPos.z - 12);
 
     // Slash arc mesh
     this.slashArc = new THREE.Mesh(
@@ -125,7 +125,6 @@ export class Engine3D {
     }
     this.heroMesh = createHeroMesh(heroId, equipped);
     this.heroMesh.position.copy(this.playerPos);
-    this.heroMesh.rotation.y = this.playerYaw;
     this.scene.add(this.heroMesh);
   }
 
@@ -188,7 +187,7 @@ export class Engine3D {
   resetWorldEntities() {
     const spawnPos = gridToWorld(ZONE_1_PLACEMENTS.spawn.x, ZONE_1_PLACEMENTS.spawn.y);
     this.playerPos.set(spawnPos.x, 0, spawnPos.z);
-    this.playerYaw = 0;
+    this.playerYaw = Math.PI;
     this.camYaw = 0;
     this.invulnTimer = 0;
     for (const p of this.projectiles) this.scene.remove(p.mesh);
@@ -201,7 +200,7 @@ export class Engine3D {
     }
     for (const c of this.worldRefs.chests) {
       c.opened = false;
-      c.lidPivot.rotation.x = 0;
+      if (c.standee && c.chestClosedMat) c.standee.material = c.chestClosedMat;
     }
     this.spawnMonsters();
   }
@@ -361,19 +360,15 @@ export class Engine3D {
   }
 
   spawnDrop(type, x, z, amount = 5) {
-    const geo =
-      type === 'heart'
-        ? new THREE.OctahedronGeometry(0.32, 0)
-        : new THREE.CylinderGeometry(0.28, 0.28, 0.1, 10);
-    const mat = new THREE.MeshStandardMaterial({
-      color: type === 'heart' ? 0xf43f5e : 0xfacc15,
-      emissive: type === 'heart' ? 0xe11d48 : 0xca8a04,
-      emissiveIntensity: 0.65,
-      flatShading: true
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.55, z);
-    if (type === 'coin') mesh.rotation.x = Math.PI / 2;
+    const src = type === 'heart' ? ART_PATHS.PROPS.heart_full : ART_PATHS.PROPS.coin_0;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.15, 1.15),
+      createPixelStandeeMaterial(src, {
+        emissive: type === 'heart' ? 0xe11d48 : 0xca8a04,
+        emissiveIntensity: 0.25
+      })
+    );
+    mesh.position.set(x, 0.72, z);
     this.scene.add(mesh);
     this.drops.push({ type, amount, x, z, mesh, age: 0 });
   }
@@ -452,7 +447,7 @@ export class Engine3D {
   openChest(c) {
     if (c.opened) return;
     c.opened = true;
-    c.lidPivot.rotation.x = -1.35;
+    if (c.standee && c.chestOpenMat) c.standee.material = c.chestOpenMat;
     this.spawnParticles(c.x, 0.9, c.z, 0xfacc15, 16, 5);
     this.callbacks.onOpenChest(c);
   }
@@ -585,13 +580,15 @@ export class Engine3D {
 
     const portalUnlocked = this.callbacks.isPortalUnlocked();
     const readLandmarks = this.callbacks.getReadLandmarks();
-    animateWorld(this.worldRefs, this.time, clampedDt, { portalUnlocked, readLandmarks });
+    const activeCamYaw = this.paused ? this.time * 0.14 : this.camYaw;
+    animateWorld(this.worldRefs, this.time, clampedDt, activeCamYaw, { portalUnlocked, readLandmarks });
 
     if (this.paused) {
       // Title screen slow orbit showcase around Energy Valley
       const angle = this.time * 0.14;
       this.camera.position.set(Math.sin(angle) * 26, 15, Math.cos(angle) * 24);
       this.camera.lookAt(0, 1.5, 0);
+      this.updateNpcs(clampedDt, angle);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -601,10 +598,19 @@ export class Engine3D {
       this.updateMonsters(clampedDt);
       this.updateProjectiles(clampedDt);
       this.updateDrops(clampedDt);
+    } else {
+      animateHero(this.heroMesh, {
+        speed: 0,
+        time: this.time,
+        slashTimer: 0,
+        hurtFlash: false,
+        playerYaw: this.playerYaw,
+        camYaw: this.camYaw
+      });
     }
 
     this.updateParticles(clampedDt);
-    this.updateNpcs(clampedDt);
+    this.updateNpcs(clampedDt, this.camYaw);
     this.updateCamera(clampedDt);
 
     // Move directional shadow frustum near player for sharp shadows
@@ -670,12 +676,13 @@ export class Engine3D {
     }
 
     this.heroMesh.position.copy(this.playerPos);
-    this.heroMesh.rotation.y = this.playerYaw;
     animateHero(this.heroMesh, {
       speed: this.playerSpeed,
       time: this.time,
       slashTimer: this.slashTimer,
-      hurtFlash: this.invulnTimer > 0
+      hurtFlash: this.invulnTimer > 0,
+      playerYaw: this.playerYaw,
+      camYaw: this.camYaw
     });
 
     // Auto-enter portal if unlocked and stepped right onto it
@@ -687,16 +694,14 @@ export class Engine3D {
     }
   }
 
-  updateNpcs(dt) {
+  updateNpcs(dt, camYaw = this.camYaw) {
     for (const n of this.npcs) {
+      if (n.mesh.userData.billboard) {
+        n.mesh.userData.billboard.rotation.y = camYaw;
+      }
       if (n.mesh.userData.crystal) {
         n.mesh.userData.crystal.rotation.y += dt * 2.2;
-        n.mesh.userData.crystal.position.y = 1.95 + Math.sin(this.time * 3 + n.x) * 0.12;
-      }
-      // Gently face player when nearby
-      const d = Math.hypot(n.x - this.playerPos.x, n.z - this.playerPos.z);
-      if (d < 5.5) {
-        n.mesh.rotation.y = Math.atan2(this.playerPos.x - n.x, this.playerPos.z - n.z);
+        n.mesh.userData.crystal.position.y = 2.65 + Math.sin(this.time * 3 + n.x) * 0.14;
       }
     }
   }
@@ -707,11 +712,13 @@ export class Engine3D {
       if (m.defeated) continue;
       if (m.hitFlash > 0) m.hitFlash -= dt;
 
+      if (m.mesh.userData.billboard) {
+        m.mesh.userData.billboard.rotation.y = this.camYaw;
+      }
+
       if (m.isBoss && m.mesh.userData.barrierDome) {
         m.mesh.userData.barrierDome.visible = !bossUnlocked;
         m.mesh.userData.barrierDome.rotation.y += dt * 0.9;
-        if (m.mesh.userData.thermalCore) m.mesh.userData.thermalCore.rotation.y += dt * 2.5;
-        if (m.mesh.userData.greenCore) m.mesh.userData.greenCore.rotation.y -= dt * 2.5;
       }
 
       const distToPlayer = Math.hypot(this.playerPos.x - m.x, this.playerPos.z - m.z);
@@ -735,21 +742,30 @@ export class Engine3D {
         const stepZ = m.z + (dz / d) * spd * dt;
         if (this.canStandAt(stepX, m.z, 0.55)) m.x = stepX;
         if (this.canStandAt(m.x, stepZ, 0.55)) m.z = stepZ;
-        m.mesh.rotation.y = Math.atan2(dx, dz);
+
+        // Flip sprite horizontally relative to camera right vector
+        if (m.mesh.userData.sprite) {
+          const camRightX = -Math.cos(this.camYaw);
+          const camRightZ = Math.sin(this.camYaw);
+          const lateral = dx * camRightX + dz * camRightZ;
+          if (Math.abs(lateral) > 0.05) {
+            m.mesh.userData.sprite.scale.x = lateral >= 0 ? 1 : -1;
+          }
+        }
       }
 
-      // Ranged Goblin Archer shoots wooden arrows
+      // Ranged Goblin Archer shoots pixel wooden arrows
       if (m.isRanged && distToPlayer < 13) {
         m.shootTimer -= dt;
         if (m.shootTimer <= 0) {
           m.shootTimer = 2.6;
           const ang = Math.atan2(this.playerPos.z - m.z, this.playerPos.x - m.x);
           const arrow = new THREE.Mesh(
-            new THREE.ConeGeometry(0.14, 0.65, 5),
-            new THREE.MeshStandardMaterial({ color: 0xf59e0b, flatShading: true })
+            new THREE.PlaneGeometry(1.1, 1.1),
+            createPixelStandeeMaterial(ART_PATHS.PROPS.enemy_arrow)
           );
-          arrow.rotation.x = Math.PI / 2;
-          arrow.rotation.z = -ang + Math.PI / 2;
+          arrow.rotation.x = -Math.PI / 2;
+          arrow.rotation.z = -ang;
           arrow.position.set(m.x, 0.9, m.z);
           this.scene.add(arrow);
           this.projectiles.push({
@@ -762,7 +778,7 @@ export class Engine3D {
         }
       }
 
-      m.mesh.position.set(m.x, Math.abs(Math.sin(this.time * 5 + m.homeX)) * (m.isBoss ? 0.12 : 0.18), m.z);
+      m.mesh.position.set(m.x, Math.abs(Math.sin(this.time * 5 + m.homeX)) * (m.isBoss ? 0.14 : 0.2), m.z);
       m.mesh.visible = m.hitFlash > 0 ? Math.floor(this.time * 24) % 2 === 0 : true;
 
       // Contact damage check (no forced quiz!)
@@ -827,8 +843,8 @@ export class Engine3D {
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.age += dt;
-      d.mesh.rotation.y += dt * 3;
-      d.mesh.position.y = 0.55 + Math.sin(this.time * 4 + d.x) * 0.14;
+      d.mesh.rotation.y = this.camYaw;
+      d.mesh.position.y = 0.72 + Math.sin(this.time * 4 + d.x) * 0.14;
       const dist = Math.hypot(this.playerPos.x - d.x, this.playerPos.z - d.z);
       if (dist < 1.5) {
         this.scene.remove(d.mesh);

@@ -10,6 +10,7 @@ import {
 } from './data/chapter1Data.js';
 import { soundEngine } from './audio/sfx.js';
 import { Engine3D } from './game3d/engine3d.js';
+import { ART_PATHS } from './game3d/artAssets.js';
 
 const SAVE_KEY = 'social_heroes_3d_ch1_save_v1';
 const BUFFER_BASE_MS = 2500;
@@ -42,6 +43,7 @@ const el = {
   canvas: document.getElementById('gameCanvas'),
   minimap: document.getElementById('minimapCanvas'),
   hudHeroBadge: document.getElementById('hudHeroBadge'),
+  hudHeroPortrait: document.getElementById('hudHeroPortrait'),
   hudHeroName: document.getElementById('hudHeroName'),
   hudLevel: document.getElementById('hudLevel'),
   hudHearts: document.getElementById('hudHearts'),
@@ -229,7 +231,9 @@ function loadProgress() {
 
 function updateHud() {
   const hero = HEROES.find((h) => h.id === state.heroId) || HEROES[0];
-  el.hudHeroBadge.textContent = hero.name[0];
+  if (el.hudHeroPortrait) {
+    el.hudHeroPortrait.src = ART_PATHS.PORTRAITS[hero.id] || ART_PATHS.PORTRAITS.zhen;
+  }
   el.hudHeroBadge.style.background = `linear-gradient(135deg, ${hero.color}, ${hero.accentColor})`;
   el.hudHeroName.textContent = state.playerName || hero.fullName;
   el.hudLevel.textContent = `Lv.${state.level}`;
@@ -374,8 +378,13 @@ function renderTitleModal() {
     btn.type = 'button';
     btn.className = `hero-choice-card ${state.heroId === h.id ? 'is-selected' : ''}`;
     btn.innerHTML = `
-      <div class="hero-choice-title">${h.fullName}</div>
-      <div class="hero-choice-role">${h.archetype}</div>
+      <div class="hero-choice-head">
+        <img class="hero-choice-portrait" src="${ART_PATHS.PORTRAITS[h.id] || ART_PATHS.PORTRAITS.zhen}" alt="">
+        <div>
+          <div class="hero-choice-title">${h.fullName}</div>
+          <div class="hero-choice-role">${h.archetype}</div>
+        </div>
+      </div>
       <div class="hero-choice-desc">${h.desc}</div>
     `;
     btn.addEventListener('click', () => {
