@@ -602,6 +602,7 @@ export class Engine3D {
       animateHero(this.heroMesh, {
         speed: 0,
         time: this.time,
+        dt: clampedDt,
         slashTimer: 0,
         hurtFlash: false,
         playerYaw: this.playerYaw,
@@ -679,6 +680,7 @@ export class Engine3D {
     animateHero(this.heroMesh, {
       speed: this.playerSpeed,
       time: this.time,
+      dt,
       slashTimer: this.slashTimer,
       hurtFlash: this.invulnTimer > 0,
       playerYaw: this.playerYaw,

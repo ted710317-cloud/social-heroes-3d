@@ -1,10 +1,10 @@
 import * as THREE from 'three';
+import { ART_PATHS, loadImage } from './artAssets.js';
 import {
-  ART_PATHS,
-  buildComposedHeroTextures,
-  createPixelStandeeMaterial,
-  loadPixelTexture
-} from './artAssets.js';
+  buildExtrudedGeometryFromSource,
+  createVoxelMaterial,
+  getCachedExtrudedGeometry
+} from './voxelExtruder.js';
 
 function createGroundShadow(radius = 0.72) {
   const shadow = new THREE.Mesh(
@@ -16,58 +16,243 @@ function createGroundShadow(radius = 0.72) {
   return shadow;
 }
 
+function mirrorCanvasHorizontal(srcCanvas) {
+  const cvs = document.createElement('canvas');
+  cvs.width = srcCanvas.width;
+  cvs.height = srcCanvas.height;
+  const ctx = cvs.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.translate(cvs.width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(srcCanvas, 0, 0);
+  ctx.restore();
+  return cvs;
+}
+
+async function buildHeroVoxelLayers(heroId, equipped = {}) {
+  const size = 192;
+  const bodyDirs = ART_PATHS.HERO_BODIES[heroId] || ART_PATHS.HERO_BODIES.zhen;
+  const useNoCape = Boolean(equipped.cape && ART_PATHS.HERO_NOCAPE_BODIES[heroId]);
+  const noCapeDirs = useNoCape ? ART_PATHS.HERO_NOCAPE_BODIES[heroId] : null;
+
+  const capeCfg = equipped.cape ? ART_PATHS.EQUIP_LAYERS[equipped.cape] : null;
+  const headCfg = equipped.head ? ART_PATHS.EQUIP_LAYERS[equipped.head] : null;
+  const offCfg = equipped.offhand ? ART_PATHS.EQUIP_LAYERS[equipped.offhand] : null;
+
+  const layersByDir = {};
+  const rawCanvases = { body: {}, cape: {}, off: {} };
+
+  await Promise.all(
+    ['down', 'up', 'right'].map(async (dir) => {
+      const [bodyImg, headImg, capeImg, offImg] = await Promise.all([
+        loadImage((noCapeDirs && noCapeDirs[dir]) || bodyDirs[dir]),
+        loadImage(headCfg?.[dir]),
+        loadImage(capeCfg?.[dir]),
+        loadImage(offCfg?.[dir])
+      ]);
+
+      // 1. Body + Head (without static weapon so 3D articulated weapon swings freely!)
+      const bCvs = document.createElement('canvas');
+      bCvs.width = size;
+      bCvs.height = size;
+      const bCtx = bCvs.getContext('2d');
+      bCtx.imageSmoothingEnabled = false;
+      if (bodyImg) bCtx.drawImage(bodyImg, 0, 0, size, size);
+      if (headImg) bCtx.drawImage(headImg, 0, 0, size, size);
+      rawCanvases.body[dir] = bCvs;
+
+      // 2. Cape layer (if equipped)
+      if (capeImg) {
+        const cCvs = document.createElement('canvas');
+        cCvs.width = size;
+        cCvs.height = size;
+        const cCtx = cCvs.getContext('2d');
+        cCtx.imageSmoothingEnabled = false;
+        cCtx.drawImage(capeImg, 0, 0, size, size);
+        rawCanvases.cape[dir] = cCvs;
+      }
+
+      // 3. Offhand shield layer (if equipped)
+      if (offImg) {
+        const oCvs = document.createElement('canvas');
+        oCvs.width = size;
+        oCvs.height = size;
+        const oCtx = oCvs.getContext('2d');
+        oCtx.imageSmoothingEnabled = false;
+        oCtx.drawImage(offImg, 0, 0, size, size);
+        rawCanvases.off[dir] = oCvs;
+      }
+    })
+  );
+
+  // Mirror 'right' -> 'left'
+  if (rawCanvases.body.right) rawCanvases.body.left = mirrorCanvasHorizontal(rawCanvases.body.right);
+  if (rawCanvases.cape.right) rawCanvases.cape.left = mirrorCanvasHorizontal(rawCanvases.cape.right);
+  if (rawCanvases.off.right) rawCanvases.off.left = mirrorCanvasHorizontal(rawCanvases.off.right);
+
+  for (const dir of ['down', 'up', 'right', 'left']) {
+    const bodyKey = `hero_${heroId}_${equipped.head || 'nohead'}_${equipped.cape ? 'nocape' : 'base'}_${dir}`;
+    const bodyGeo = rawCanvases.body[dir]
+      ? getCachedExtrudedGeometry(bodyKey, rawCanvases.body[dir], {
+          gridSize: 64,
+          widthMeters: 2.65,
+          heightMeters: 2.65,
+          depthMeters: 0.30,
+          anchorBottom: true
+        })
+      : null;
+
+    const capeGeo = rawCanvases.cape[dir]
+      ? getCachedExtrudedGeometry(`cape_${equipped.cape}_${dir}`, rawCanvases.cape[dir], {
+          gridSize: 64,
+          widthMeters: 2.65,
+          heightMeters: 2.65,
+          depthMeters: 0.14,
+          anchorBottom: true
+        })
+      : null;
+
+    const offGeo = rawCanvases.off[dir]
+      ? getCachedExtrudedGeometry(`off_${equipped.offhand}_${dir}`, rawCanvases.off[dir], {
+          gridSize: 64,
+          widthMeters: 2.65,
+          heightMeters: 2.65,
+          depthMeters: 0.15,
+          anchorBottom: true
+        })
+      : null;
+
+    layersByDir[dir] = { bodyGeo, capeGeo, offGeo };
+  }
+
+  return layersByDir;
+}
+
 export function createHeroMesh(heroId = 'zhen', equipped = {}) {
   const root = new THREE.Group();
-  root.add(createGroundShadow(0.75));
+  root.add(createGroundShadow(0.78));
 
   const billboard = new THREE.Group();
   root.add(billboard);
 
-  // Anchor sprite so feet sit neatly on ground (sprite anchor in 192x192 is around y=168/192)
-  const spriteMat = new THREE.MeshStandardMaterial({
-    transparent: true,
-    alphaTest: 0.2,
-    side: THREE.DoubleSide,
-    roughness: 0.85,
-    metalness: 0.0
-  });
-  const spritePlane = new THREE.Mesh(new THREE.PlaneGeometry(2.75, 2.75), spriteMat);
-  spritePlane.position.y = 1.18;
-  spritePlane.castShadow = true;
-  billboard.add(spritePlane);
+  const tiltGroup = new THREE.Group();
+  billboard.add(tiltGroup);
 
-  // Weapon swing sprite plane
+  const voxelMat = createVoxelMaterial({ roughness: 0.62, metalness: 0.08 });
+
+  const bodyMesh = new THREE.Mesh(new THREE.BufferGeometry(), voxelMat);
+  bodyMesh.castShadow = true;
+  bodyMesh.receiveShadow = true;
+  tiltGroup.add(bodyMesh);
+
+  const capePivot = new THREE.Group();
+  const capeMesh = new THREE.Mesh(new THREE.BufferGeometry(), voxelMat);
+  capeMesh.castShadow = true;
+  capeMesh.visible = false;
+  capePivot.add(capeMesh);
+  tiltGroup.add(capePivot);
+
+  const offhandMesh = new THREE.Mesh(new THREE.BufferGeometry(), voxelMat);
+  offhandMesh.castShadow = true;
+  offhandMesh.visible = false;
+  tiltGroup.add(offhandMesh);
+
+  // Articulated 3D Extruded Weapon Pivot!
+  const weaponArmPivot = new THREE.Group();
+  weaponArmPivot.position.set(0.62, 0.92, 0.24);
+  tiltGroup.add(weaponArmPivot);
+
   const wpnKey = equipped.weapon && ART_PATHS.WEAPON_SWING[equipped.weapon] ? equipped.weapon : 'starter';
-  const wpnTex = loadPixelTexture(ART_PATHS.WEAPON_SWING[wpnKey]);
-  const wpnMat = new THREE.MeshBasicMaterial({
-    map: wpnTex,
-    transparent: true,
-    alphaTest: 0.15,
-    side: THREE.DoubleSide
+  const weaponMat = createVoxelMaterial({
+    roughness: 0.42,
+    metalness: 0.25,
+    emissive: wpnKey === 'eq_wpn_ai_saber' ? 0x0284c7 : wpnKey === 'eq_wpn_star_wand' ? 0xdb2777 : 0x000000,
+    emissiveIntensity: wpnKey === 'eq_wpn_ai_saber' || wpnKey === 'eq_wpn_star_wand' ? 0.25 : 0
   });
-  const wpnSwingPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), wpnMat);
-  wpnSwingPlane.position.set(0.8, 1.1, 0.45);
-  wpnSwingPlane.visible = false;
-  billboard.add(wpnSwingPlane);
+  const weaponMesh = new THREE.Mesh(new THREE.BufferGeometry(), weaponMat);
+  weaponMesh.castShadow = true;
+  // Offset so hilt sits at pivot origin and blade extends out
+  weaponMesh.position.set(0.32, 0.36, 0);
+  weaponMesh.rotation.z = -0.25;
+  weaponArmPivot.add(weaponMesh);
 
   const stateObj = {
     billboard,
-    spritePlane,
-    spriteMat,
-    wpnSwingPlane,
-    dirTextures: null,
-    currentDir: 'down'
+    tiltGroup,
+    bodyMesh,
+    capePivot,
+    capeMesh,
+    offhandMesh,
+    weaponArmPivot,
+    weaponMesh,
+    layersByDir: null,
+    currentDir: 'down',
+    flipTimer: 0
   };
   root.userData = stateObj;
 
-  // Asynchronously compose 5-layer paper-doll sprites and attach
-  buildComposedHeroTextures(heroId, equipped).then((textures) => {
-    stateObj.dirTextures = textures;
-    spriteMat.map = textures[stateObj.currentDir] || textures.down;
-    spriteMat.needsUpdate = true;
+  // Build 2.5D multi-layer voxel figurines asynchronously
+  buildHeroVoxelLayers(heroId, equipped).then((layersByDir) => {
+    stateObj.layersByDir = layersByDir;
+    applyHeroDirLayer(stateObj, stateObj.currentDir);
+  });
+
+  // Build 3D extruded weapon
+  loadImage(ART_PATHS.WEAPON_SWING[wpnKey]).then((img) => {
+    if (!img) return;
+    weaponMesh.geometry = getCachedExtrudedGeometry(`wpn3d_${wpnKey}`, img, {
+      gridSize: 32,
+      widthMeters: 1.32,
+      heightMeters: 1.32,
+      depthMeters: 0.14,
+      anchorBottom: false
+    });
   });
 
   return root;
+}
+
+function applyHeroDirLayer(u, dir) {
+  if (!u.layersByDir) return;
+  const layer = u.layersByDir[dir] || u.layersByDir.down;
+  if (!layer) return;
+
+  if (layer.bodyGeo) u.bodyMesh.geometry = layer.bodyGeo;
+
+  if (layer.capeGeo) {
+    u.capeMesh.geometry = layer.capeGeo;
+    u.capeMesh.visible = true;
+    u.capePivot.position.z = dir === 'up' ? 0.18 : -0.18;
+  } else {
+    u.capeMesh.visible = false;
+  }
+
+  if (layer.offGeo) {
+    u.offhandMesh.geometry = layer.offGeo;
+    u.offhandMesh.visible = true;
+    u.offhandMesh.position.z = dir === 'up' ? -0.18 : 0.18;
+  } else {
+    u.offhandMesh.visible = false;
+  }
+
+  // Position weapon hand side naturally per facing direction
+  if (dir === 'left') {
+    u.weaponArmPivot.position.set(-0.56, 0.9, 0.22);
+    u.weaponMesh.position.set(-0.3, 0.36, 0);
+    u.weaponMesh.scale.x = -1;
+    u.weaponMesh.rotation.z = 0.25;
+  } else if (dir === 'up') {
+    u.weaponArmPivot.position.set(0.56, 0.9, -0.2);
+    u.weaponMesh.position.set(0.3, 0.36, 0);
+    u.weaponMesh.scale.x = 1;
+    u.weaponMesh.rotation.z = -0.25;
+  } else {
+    u.weaponArmPivot.position.set(0.58, 0.9, 0.22);
+    u.weaponMesh.position.set(0.3, 0.36, 0);
+    u.weaponMesh.scale.x = 1;
+    u.weaponMesh.rotation.z = -0.25;
+  }
 }
 
 function normalizeAngle(a) {
@@ -79,16 +264,13 @@ function normalizeAngle(a) {
 
 export function animateHero(
   heroMesh,
-  { speed = 0, time = 0, slashTimer = 0, hurtFlash = false, playerYaw = 0, camYaw = 0 }
+  { speed = 0, time = 0, dt = 0.016, slashTimer = 0, hurtFlash = false, playerYaw = 0, camYaw = 0 }
 ) {
   const u = heroMesh.userData;
   if (!u || !u.billboard) return;
 
-  // Keep standee facing camera horizontally (HD-2D upright billboard)
   u.billboard.rotation.y = camYaw;
 
-  // Compute camera-relative facing direction:
-  // camYaw=0 means camera sits at -Z looking +Z (hero yaw=0 faces away from camera -> 'up'; yaw=PI faces camera -> 'down')
   const rel = normalizeAngle(playerYaw - camYaw);
   let dir = 'down';
   if (Math.abs(rel) < Math.PI * 0.25) {
@@ -101,30 +283,52 @@ export function animateHero(
     dir = 'left';
   }
 
-  if (u.dirTextures && dir !== u.currentDir) {
+  if (dir !== u.currentDir) {
     u.currentDir = dir;
-    u.spriteMat.map = u.dirTextures[dir] || u.dirTextures.down;
-    u.spriteMat.needsUpdate = true;
+    u.flipTimer = 0.14;
+    applyHeroDirLayer(u, dir);
+  }
+
+  // 2.5D Paper-Mario style turn flip spring
+  let flipAngle = 0;
+  if (u.flipTimer > 0) {
+    u.flipTimer = Math.max(0, u.flipTimer - dt);
+    flipAngle = Math.sin((u.flipTimer / 0.14) * Math.PI) * 0.95;
   }
 
   const moving = speed > 0.2;
-  const bob = moving ? Math.abs(Math.sin(time * 14)) * 0.14 : Math.sin(time * 2.8) * 0.03;
-  u.spritePlane.position.y = 1.18 + bob;
-  u.spritePlane.rotation.z = moving ? Math.sin(time * 14) * 0.05 : 0;
+  const stride = Math.sin(time * 14);
+  const bob = moving ? Math.abs(stride) * 0.14 : Math.sin(time * 2.8) * 0.025;
 
+  u.tiltGroup.position.y = bob;
+  u.capePivot.rotation.x = moving ? 0.14 + Math.abs(stride) * 0.12 : 0.04;
+
+  // Articulated 3D Weapon Swing & Body Lunge!
   if (slashTimer > 0) {
     const p = 1 - slashTimer / 0.28;
-    u.wpnSwingPlane.visible = true;
-    u.wpnSwingPlane.rotation.z = 1.2 - p * 2.6;
-    u.wpnSwingPlane.position.set(
-      Math.cos(p * Math.PI - 0.5) * 1.05,
-      1.15 + Math.sin(p * Math.PI) * 0.25,
-      0.35
-    );
-    u.spritePlane.scale.set(1.06, 0.94, 1);
+    const sweep = Math.sin(p * Math.PI);
+    u.tiltGroup.rotation.x = sweep * 0.22; // Hero leans forward into swing
+    u.tiltGroup.rotation.y = flipAngle + (dir === 'left' ? -sweep * 0.35 : sweep * 0.35);
+    u.tiltGroup.scale.set(1 + sweep * 0.07, 1 - sweep * 0.06, 1 + sweep * 0.07);
+
+    // 3D horizontal/diagonal weapon cleave arc
+    u.weaponArmPivot.rotation.x = Math.PI / 2.25;
+    if (dir === 'left') {
+      u.weaponArmPivot.rotation.y = -1.5 + p * 3.1;
+    } else {
+      u.weaponArmPivot.rotation.y = 1.5 - p * 3.1;
+    }
+    u.weaponArmPivot.rotation.z = -0.35 * (1 - p);
   } else {
-    u.wpnSwingPlane.visible = false;
-    u.spritePlane.scale.set(1, 1, 1);
+    u.tiltGroup.rotation.x = moving ? 0.08 : 0;
+    u.tiltGroup.rotation.y = flipAngle;
+    u.tiltGroup.rotation.z = moving ? stride * 0.05 : 0;
+    u.tiltGroup.scale.set(1, 1, 1);
+
+    // Natural idle / walking weapon sway
+    u.weaponArmPivot.rotation.x = moving ? stride * 0.32 : Math.sin(time * 2.8) * 0.06;
+    u.weaponArmPivot.rotation.y = 0;
+    u.weaponArmPivot.rotation.z = 0;
   }
 
   heroMesh.visible = hurtFlash ? Math.floor(time * 18) % 2 === 0 : true;
@@ -132,19 +336,32 @@ export function animateHero(
 
 export function createNpcMesh(npcId) {
   const root = new THREE.Group();
-  root.add(createGroundShadow(0.7));
+  root.add(createGroundShadow(0.72));
 
   const billboard = new THREE.Group();
   root.add(billboard);
 
-  const src = ART_PATHS.NPCS[npcId] || ART_PATHS.NPCS.npc_supplier;
-  const sprite = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.65, 2.65),
-    createPixelStandeeMaterial(src)
+  const npcMesh = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    createVoxelMaterial({ roughness: 0.65, metalness: 0.05 })
   );
-  sprite.position.y = 1.15;
-  sprite.castShadow = true;
-  billboard.add(sprite);
+  npcMesh.castShadow = true;
+  npcMesh.receiveShadow = true;
+  npcMesh.userData.interactType = 'npc';
+  npcMesh.userData.interactId = npcId;
+  billboard.add(npcMesh);
+
+  const src = ART_PATHS.NPCS[npcId] || ART_PATHS.NPCS.npc_supplier;
+  loadImage(src).then((img) => {
+    if (!img) return;
+    npcMesh.geometry = getCachedExtrudedGeometry(`npc3d_${npcId}`, img, {
+      gridSize: 64,
+      widthMeters: 2.55,
+      heightMeters: 2.55,
+      depthMeters: 0.30,
+      anchorBottom: true
+    });
+  });
 
   // Floating golden indicator diamond
   const crystal = new THREE.Mesh(
@@ -159,27 +376,39 @@ export function createNpcMesh(npcId) {
   crystal.position.y = 2.65;
   billboard.add(crystal);
 
-  root.userData = { billboard, sprite, crystal };
+  root.userData = { billboard, sprite: npcMesh, crystal };
   return root;
 }
 
 export function createMonsterMesh(monsterId) {
   const root = new THREE.Group();
   const isBoss = monsterId === 'boss_energy_golem';
-  root.add(createGroundShadow(isBoss ? 1.55 : 0.72));
+  root.add(createGroundShadow(isBoss ? 1.6 : 0.72));
 
   const billboard = new THREE.Group();
   root.add(billboard);
 
-  const size = isBoss ? 4.4 : 2.35;
-  const src = ART_PATHS.MONSTERS[monsterId] || ART_PATHS.MONSTERS.mon_power_slime;
-  const sprite = new THREE.Mesh(
-    new THREE.PlaneGeometry(size, size),
-    createPixelStandeeMaterial(src)
+  const size = isBoss ? 4.3 : 2.25;
+  const depth = isBoss ? 0.56 : 0.32;
+  const monMesh = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    createVoxelMaterial({ roughness: 0.58, metalness: 0.1 })
   );
-  sprite.position.y = size * 0.44;
-  sprite.castShadow = true;
-  billboard.add(sprite);
+  monMesh.castShadow = true;
+  monMesh.receiveShadow = true;
+  billboard.add(monMesh);
+
+  const src = ART_PATHS.MONSTERS[monsterId] || ART_PATHS.MONSTERS.mon_power_slime;
+  loadImage(src).then((img) => {
+    if (!img) return;
+    monMesh.geometry = getCachedExtrudedGeometry(`mon3d_${monsterId}`, img, {
+      gridSize: isBoss ? 64 : 56,
+      widthMeters: size,
+      heightMeters: size,
+      depthMeters: depth,
+      anchorBottom: true
+    });
+  });
 
   let barrierDome = null;
   if (isBoss) {
@@ -196,6 +425,6 @@ export function createMonsterMesh(monsterId) {
     root.add(barrierDome);
   }
 
-  root.userData = { billboard, sprite, barrierDome, isBoss, baseY: size * 0.44 };
+  root.userData = { billboard, sprite: monMesh, barrierDome, isBoss };
   return root;
 }
