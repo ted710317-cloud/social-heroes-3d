@@ -71,19 +71,24 @@
         <div class="joystick-crosshair" aria-hidden="true"></div>
         <div class="joystick-knob" id="joystickKnob"></div>
       </div>
-      <div class="controls-hint">拖曳移動｜右半螢幕拖曳轉視角｜WASD + 空白鍵</div>
+      <div class="controls-hint">拖曳移動｜按住揮劍鍵滑動瞄準｜點擊地面指定方向｜WASD + 空白鍵</div>
     </div>
 
-    <!-- Bottom-Right: Semi-Transparent Action Buttons -->
+    <!-- Bottom-Right: Semi-Transparent Action & 360° Aim Buttons -->
     <div class="touch-actions-zone" id="actionsZone" aria-label="戰鬥與互動按鍵">
       <button type="button" class="action-orb action-interact" id="btnTouchInteract" aria-label="互動或對話" hidden>
         <span aria-hidden="true">💬</span>
         <span class="action-label">互動</span>
       </button>
-      <button type="button" class="action-orb action-attack" id="btnTouchAttack" aria-label="揮劍攻擊">
-        <span aria-hidden="true">⚔️</span>
-        <span class="action-label">揮劍</span>
-      </button>
+      <div class="skill-aim-wrap" id="skillAimWrap">
+        <div class="skill-cancel-zone" id="skillCancelZone" aria-hidden="true">✕ 取消</div>
+        <div class="skill-aim-pad" id="skillAimPad" role="application" aria-label="攻擊與 360 度瞄準輪盤：輕點揮劍，按住滑動選擇攻擊方向">
+          <button type="button" class="action-orb action-attack" id="btnTouchAttack" aria-label="揮劍攻擊（輕點直接攻擊，按住滑動選擇 360 度攻擊方向）">
+            <span aria-hidden="true">⚔️</span>
+            <span class="action-label">揮劍/瞄準</span>
+          </button>
+        </div>
+      </div>
     </div>
   </main>
 

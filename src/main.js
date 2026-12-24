@@ -57,6 +57,8 @@ const el = {
   btnInteractPrompt: document.getElementById('btnInteractPrompt'),
   btnTouchInteract: document.getElementById('btnTouchInteract'),
   btnTouchAttack: document.getElementById('btnTouchAttack'),
+  skillAimPad: document.getElementById('skillAimPad'),
+  skillCancelZone: document.getElementById('skillCancelZone'),
   joystickZone: document.getElementById('joystickZone'),
   joystickBase: document.getElementById('joystickBase'),
   joystickKnob: document.getElementById('joystickKnob'),
@@ -986,7 +988,176 @@ el.btnJoyToggle.addEventListener('click', () => {
 
 el.btnInteractPrompt.addEventListener('click', () => engine.triggerNearestInteract());
 el.btnTouchInteract.addEventListener('click', () => engine.triggerNearestInteract());
-el.btnTouchAttack.addEventListener('click', () => engine.triggerAttack());
+
+// 2D-style 360° Aiming Wheel on Attack Orb (hold/drag to aim in 360°, drag to cancel pill to cancel)
+(function setupSkillAimPad() {
+  const pad = el.skillAimPad;
+  const btn = el.btnTouchAttack;
+  const cancelZone = el.skillCancelZone;
+  if (!pad || !btn) return;
+
+  let activePid = null;
+  let holdTimer = null;
+  let aiming = false;
+  let moved = false;
+  let canceling = false;
+  let lastDx = 0;
+  let lastDy = 0;
+  let suppressClickUntil = 0;
+
+  const canAim = () => state.started && !engine.paused && !engine.quizFreeze;
+
+  function resetAim() {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    activePid = null;
+    aiming = false;
+    moved = false;
+    canceling = false;
+    lastDx = 0;
+    lastDy = 0;
+    btn.classList.remove('is-pressed', 'is-aiming', 'is-canceling');
+    btn.style.transform = '';
+    pad.classList.remove('is-aiming', 'is-canceling');
+    if (cancelZone) cancelZone.classList.remove('is-visible', 'is-hovered');
+    engine.setAimPreview({ active: false });
+  }
+
+  function updateAim(clientX, clientY) {
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const maxR = Math.max(20, rect.width * 0.34);
+    const scale = dist > maxR ? maxR / dist : 1;
+
+    if (dist >= 10) {
+      aiming = true;
+      moved = true;
+      lastDx = dx;
+      lastDy = dy;
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    }
+
+    if (aiming) {
+      btn.style.transform = `translate(${(dx * scale).toFixed(1)}px, ${(dy * scale).toFixed(1)}px)`;
+      let isCancel = false;
+      if (cancelZone) {
+        cancelZone.classList.add('is-visible');
+        const cRect = cancelZone.getBoundingClientRect();
+        const hitPad = 12;
+        if (
+          clientX >= cRect.left - hitPad &&
+          clientX <= cRect.right + hitPad &&
+          clientY >= cRect.top - hitPad &&
+          clientY <= cRect.bottom + hitPad
+        ) {
+          isCancel = true;
+        }
+      }
+      if (!isCancel && dy < -rect.height * 0.92 && Math.abs(dx) < rect.width * 0.72) {
+        isCancel = true;
+      }
+      canceling = isCancel;
+      btn.classList.toggle('is-aiming', !isCancel);
+      btn.classList.toggle('is-canceling', isCancel);
+      pad.classList.toggle('is-aiming', !isCancel);
+      pad.classList.toggle('is-canceling', isCancel);
+      if (cancelZone) cancelZone.classList.toggle('is-hovered', isCancel);
+
+      engine.setAimPreview({
+        active: true,
+        screenDx: lastDx,
+        screenDy: lastDy,
+        moved,
+        canceling
+      });
+    }
+  }
+
+  pad.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  pad.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  pad.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (!canAim()) return;
+    if (activePid !== null && activePid !== e.pointerId) {
+      resetAim();
+    }
+    activePid = e.pointerId;
+    aiming = false;
+    moved = false;
+    canceling = false;
+    lastDx = 0;
+    lastDy = 0;
+    btn.classList.add('is-pressed');
+    try {
+      pad.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic pointer events
+    }
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      if (activePid === null || !canAim()) return;
+      aiming = true;
+      btn.classList.add('is-aiming');
+      pad.classList.add('is-aiming');
+      if (cancelZone) cancelZone.classList.add('is-visible');
+      engine.setAimPreview({ active: true, moved: false, canceling: false });
+    }, 170);
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (activePid !== null && e.pointerId === activePid) {
+      updateAim(e.clientX, e.clientY);
+    }
+  });
+
+  function finishAim(e, canceledBySystem) {
+    if (activePid === null || (e && e.pointerId !== undefined && e.pointerId !== activePid)) return;
+    const wasAiming = aiming;
+    const wasMoved = moved;
+    const wasCanceling = canceling;
+    const releaseDx = lastDx;
+    const releaseDy = lastDy;
+    suppressClickUntil = performance.now() + 350;
+    resetAim();
+
+    if (canceledBySystem || !canAim()) return;
+    if (wasCanceling) {
+      showToast('✕ 已取消攻擊');
+      return;
+    }
+    if (wasAiming && wasMoved) {
+      engine.aimAndAttackFromScreenVector(releaseDx, releaseDy);
+    } else {
+      engine.triggerAttack();
+    }
+  }
+
+  window.addEventListener('pointerup', (e) => finishAim(e, false));
+  window.addEventListener('pointercancel', (e) => finishAim(e, true));
+  pad.addEventListener('lostpointercapture', (e) => finishAim(e, true));
+  window.addEventListener('blur', resetAim);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetAim();
+  });
+
+  // Keyboard accessibility activation fallback
+  btn.addEventListener('click', () => {
+    if (performance.now() < suppressClickUntil) return;
+    engine.triggerAttack();
+  });
+})();
 
 // Keyboard Input
 window.addEventListener('keydown', (e) => {

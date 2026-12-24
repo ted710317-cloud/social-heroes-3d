@@ -104,6 +104,55 @@ export class Engine3D {
     this.slashArc.visible = false;
     this.scene.add(this.slashArc);
 
+    // 360° Ground Aiming Reticle (2D-style AoV aim indicator rendered in 3D diorama space)
+    this.isAiming = false;
+    this.aimYaw = this.playerYaw;
+    this.aimGroup = new THREE.Group();
+    this.aimGroup.visible = false;
+
+    this.aimRangeRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    this.aimRangeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.0, 48), this.aimRangeRingMat);
+    this.aimRangeRing.rotation.x = -Math.PI / 2;
+    this.aimGroup.add(this.aimRangeRing);
+
+    this.aimConeGroup = new THREE.Group();
+    this.aimConeGroup.rotation.x = -Math.PI / 2;
+    this.aimConeFillMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    this.aimConeRimMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const coneFill = new THREE.Mesh(new THREE.CircleGeometry(1, 24, -0.92, 1.84), this.aimConeFillMat);
+    const coneRim = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 24, 1, -0.92, 1.84), this.aimConeRimMat);
+    this.aimConeGroup.add(coneFill, coneRim);
+    this.aimGroup.add(this.aimConeGroup);
+
+    this.aimRayGroup = new THREE.Group();
+    this.aimRayGroup.rotation.x = -Math.PI / 2;
+    const rayStrip = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.34), this.aimConeFillMat);
+    rayStrip.position.x = 0.46;
+    const rayArrow = new THREE.Mesh(new THREE.CircleGeometry(0.28, 3), this.aimConeRimMat);
+    rayArrow.position.set(0.94, 0, 0.01);
+    this.aimRayGroup.add(rayStrip, rayArrow);
+    this.aimGroup.add(this.aimRayGroup);
+
+    this.scene.add(this.aimGroup);
+
     // Dynamic entities
     this.npcs = [];
     this.monsters = [];
@@ -336,8 +385,93 @@ export class Engine3D {
         return;
       }
     }
-    // Otherwise clicking on the 3D world performs a crisp slash!
+    // Otherwise clicking on the 3D ground aims toward the clicked point and performs a crisp slash!
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.6);
+    const groundHit = new THREE.Vector3();
+    if (ray.ray.intersectPlane(groundPlane, groundHit)) {
+      const dx = groundHit.x - this.playerPos.x;
+      const dz = groundHit.z - this.playerPos.z;
+      if (Math.hypot(dx, dz) > 0.35) {
+        this.triggerAttack(Math.atan2(dx, dz));
+        return;
+      }
+    }
     this.triggerAttack();
+  }
+
+  getWeaponAimProfile() {
+    const wId = this.callbacks.getEquippedWeapon();
+    if (wId === 'eq_wpn_bamboo_brush') {
+      return { shape: 'ray', range: 5.5, color: 0x4ade80, accent: 0xbef264 };
+    }
+    if (wId === 'eq_wpn_star_wand') {
+      return { shape: 'ray', range: 6.2, color: 0xf472b6, accent: 0xfef08a };
+    }
+    if (wId === 'eq_wpn_ai_saber') {
+      return { shape: 'cone', range: 2.8, color: 0x38bdf8, accent: 0xe0f2fe };
+    }
+    if (wId === 'eq_wpn_magnifier') {
+      return { shape: 'cone', range: 2.7, color: 0xfacc15, accent: 0xfef9c3 };
+    }
+    return { shape: 'cone', range: 2.45, color: 0xfacc15, accent: 0xffffff };
+  }
+
+  screenVectorToWorldYaw(screenDx, screenDy) {
+    const mag = Math.hypot(screenDx, screenDy);
+    if (mag < 0.001) return this.playerYaw;
+    const nx = screenDx / mag;
+    const ny = screenDy / mag;
+    const camFwdX = Math.sin(this.camYaw);
+    const camFwdZ = Math.cos(this.camYaw);
+    const camRightX = -camFwdZ;
+    const camRightZ = camFwdX;
+    const worldDirX = camRightX * nx + camFwdX * (-ny);
+    const worldDirZ = camRightZ * nx + camFwdZ * (-ny);
+    return Math.atan2(worldDirX, worldDirZ);
+  }
+
+  setAimPreview({ active = false, screenDx = 0, screenDy = 0, moved = false, canceling = false } = {}) {
+    if (!active || this.paused || this.quizFreeze) {
+      this.isAiming = false;
+      this.aimGroup.visible = false;
+      return this.playerYaw;
+    }
+
+    this.isAiming = true;
+    const aimYaw = moved ? this.screenVectorToWorldYaw(screenDx, screenDy) : this.playerYaw;
+    this.aimYaw = aimYaw;
+    this.playerYaw = aimYaw;
+
+    const prof = this.getWeaponAimProfile();
+    const baseHex = canceling ? 0xef4444 : prof.color;
+    const accentHex = canceling ? 0xfca5a5 : prof.accent;
+
+    this.aimRangeRingMat.color.setHex(baseHex);
+    this.aimConeFillMat.color.setHex(baseHex);
+    this.aimConeRimMat.color.setHex(accentHex);
+
+    this.aimGroup.visible = true;
+    this.aimGroup.position.set(this.playerPos.x, 0.09, this.playerPos.z);
+    this.aimRangeRing.scale.setScalar(prof.range);
+
+    const rotZ = aimYaw - Math.PI / 2;
+    if (prof.shape === 'ray') {
+      this.aimConeGroup.visible = false;
+      this.aimRayGroup.visible = true;
+      this.aimRayGroup.scale.set(prof.range, 1, 1);
+      this.aimRayGroup.rotation.z = rotZ;
+    } else {
+      this.aimRayGroup.visible = false;
+      this.aimConeGroup.visible = true;
+      this.aimConeGroup.scale.setScalar(prof.range);
+      this.aimConeGroup.rotation.z = rotZ;
+    }
+    return aimYaw;
+  }
+
+  aimAndAttackFromScreenVector(screenDx, screenDy) {
+    const yaw = this.screenVectorToWorldYaw(screenDx, screenDy);
+    this.triggerAttack(yaw);
   }
 
   isTileBlocked(gx, gy) {
@@ -407,8 +541,11 @@ export class Engine3D {
     this.drops.push({ type, amount, x, z, mesh, age: 0 });
   }
 
-  triggerAttack() {
+  triggerAttack(customYaw = null) {
     if (this.paused || this.quizFreeze || this.attackCooldown > 0) return;
+    if (typeof customYaw === 'number' && !Number.isNaN(customYaw)) {
+      this.playerYaw = customYaw;
+    }
     this.attackCooldown = 0.34;
     this.slashTimer = 0.28;
     this.callbacks.onSlashSfx();
@@ -427,7 +564,7 @@ export class Engine3D {
 
     this.slashArc.material.color.setHex(slashColor);
     this.slashArc.position.set(this.playerPos.x, 0.9, this.playerPos.z);
-    this.slashArc.rotation.z = -this.playerYaw + Math.PI / 2;
+    this.slashArc.rotation.z = this.playerYaw - Math.PI / 2;
     this.slashArc.visible = true;
 
     const fwdX = Math.sin(this.playerYaw);
@@ -618,6 +755,10 @@ export class Engine3D {
     animateWorld(this.worldRefs, this.time, clampedDt, activeCamYaw, { portalUnlocked, readLandmarks });
 
     if (this.paused) {
+      if (this.isAiming) {
+        this.isAiming = false;
+        this.aimGroup.visible = false;
+      }
       // Title screen slow orbit showcase around Energy Valley
       const angle = this.time * 0.14;
       this.camera.position.set(Math.sin(angle) * 26, 15, Math.cos(angle) * 24);
@@ -633,6 +774,10 @@ export class Engine3D {
       this.updateProjectiles(clampedDt);
       this.updateDrops(clampedDt);
     } else {
+      if (this.isAiming) {
+        this.isAiming = false;
+        this.aimGroup.visible = false;
+      }
       animateHero(this.heroMesh, {
         speed: 0,
         time: this.time,
@@ -701,13 +846,19 @@ export class Engine3D {
       if (this.canStandAt(tryX, this.playerPos.z, 0.55)) this.playerPos.x = tryX;
       if (this.canStandAt(this.playerPos.x, tryZ, 0.55)) this.playerPos.z = tryZ;
 
-      const targetYaw = Math.atan2(worldDirX, worldDirZ);
-      let diff = targetYaw - this.playerYaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.playerYaw += diff * Math.min(1, dt * 14);
+      if (!this.isAiming) {
+        const targetYaw = Math.atan2(worldDirX, worldDirZ);
+        let diff = targetYaw - this.playerYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.playerYaw += diff * Math.min(1, dt * 14);
+      }
     } else {
       this.playerSpeed = 0;
+    }
+
+    if (this.isAiming) {
+      this.aimGroup.position.set(this.playerPos.x, 0.09, this.playerPos.z);
     }
 
     this.heroMesh.position.copy(this.playerPos);
