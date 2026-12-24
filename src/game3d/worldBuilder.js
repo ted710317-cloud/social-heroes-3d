@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MAP_W, MAP_H, TILE_SIZE, ZONE_1_GRID, ZONE_1_PLACEMENTS } from '../data/chapter1Data.js';
-import { ART_PATHS, createPixelStandeeMaterial, loadPixelTexture } from './artAssets.js';
+import { ART_PATHS, attachPixelShadow, createPixelStandeeMaterial, loadPixelTexture } from './artAssets.js';
 
 export function gridToWorld(gx, gy) {
   return {
@@ -61,18 +61,18 @@ function buildLandmarkStandee(lmId) {
   trim.position.y = 0.23;
   g.add(trim);
 
-  // Upright crisp pixel-art landmark standee
+  // Upright crisp pixel-art landmark standee with true pixel-silhouette shadow
   const billboard = new THREE.Group();
   const standee = new THREE.Mesh(
     new THREE.PlaneGeometry(5.4, 5.4),
     createPixelStandeeMaterial(ART_PATHS.LANDMARKS[lmId])
   );
   standee.position.y = 2.8;
-  standee.castShadow = true;
+  attachPixelShadow(standee, ART_PATHS.LANDMARKS[lmId], 0.22);
   billboard.add(standee);
   g.add(billboard);
 
-  // Subtle 3D environmental effects per power plant
+  // Local HD-2D PointLights & environmental accents per power plant
   const extra = {};
   if (lmId === 'lm_thermal') {
     const puffs = [];
@@ -85,24 +85,45 @@ function buildLandmarkStandee(lmId) {
       g.add(puff);
       puffs.push({ mesh: puff, baseX: puff.position.x, phase: i * 0.9 });
     }
+    const furnaceLight = new THREE.PointLight(0xf97316, 2.2, 14, 1.6);
+    furnaceLight.position.set(0, 1.8, 2.4);
+    g.add(furnaceLight);
     extra.puffs = puffs;
+    extra.localLight = furnaceLight;
+    extra.baseLightInt = 2.2;
   } else if (lmId === 'lm_hydro') {
     const mist = new THREE.Mesh(
       new THREE.CylinderGeometry(1.8, 2.2, 0.4, 12),
-      flatMat(0x38bdf8, { transparent: true, opacity: 0.35, emissive: 0x0284c7, emissiveIntensity: 0.3 })
+      flatMat(0x38bdf8, { transparent: true, opacity: 0.35, emissive: 0x0284c7, emissiveIntensity: 0.35 })
     );
     mist.position.set(0, 0.6, 1.8);
     g.add(mist);
+    const hydroLight = new THREE.PointLight(0x38bdf8, 1.5, 13, 1.6);
+    hydroLight.position.set(0, 2.2, 2.0);
+    g.add(hydroLight);
     extra.mist = mist;
+    extra.localLight = hydroLight;
+    extra.baseLightInt = 1.5;
   } else if (lmId === 'lm_nuclear') {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(2.1, 0.08, 6, 20),
-      flatMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.8 })
+      flatMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.85 })
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.65;
     g.add(ring);
+    const nucLight = new THREE.PointLight(0x22d3ee, 2.0, 14, 1.6);
+    nucLight.position.set(0, 2.4, 1.2);
+    g.add(nucLight);
     extra.coreRing = ring;
+    extra.localLight = nucLight;
+    extra.baseLightInt = 2.0;
+  } else {
+    const greenLight = new THREE.PointLight(0xfef08a, 1.6, 13, 1.6);
+    greenLight.position.set(0, 3.0, 1.5);
+    g.add(greenLight);
+    extra.localLight = greenLight;
+    extra.baseLightInt = 1.6;
   }
 
   g.userData = { animType: lmId, billboard, ...extra };
@@ -118,6 +139,7 @@ export function buildChapter1World(scene) {
   const treeBillboards = [];
   const waterTiles = [];
   const bushes = [];
+  const localLights = [];
 
   // Miniature Diorama outer wooden/earthy tray frame
   const outerFloor = new THREE.Mesh(
@@ -138,7 +160,6 @@ export function buildChapter1World(scene) {
   dioramaBase.receiveShadow = true;
   worldGroup.add(dioramaBase);
 
-  // Pixel-art tile materials
   const groundMats = [
     tileMat(ART_PATHS.TILES.ground_0),
     tileMat(ART_PATHS.TILES.ground_1),
@@ -146,7 +167,7 @@ export function buildChapter1World(scene) {
   ];
   const pathMat = tileMat(ART_PATHS.TILES.path);
   const bridgeMat = tileMat(ART_PATHS.TILES.bridge);
-  const portalTileMat = tileMat(ART_PATHS.TILES.portal, { emissive: 0x0284c7, emissiveIntensity: 0.35 });
+  const portalTileMat = tileMat(ART_PATHS.TILES.portal, { emissive: 0x0284c7, emissiveIntensity: 0.4 });
   const wallTopMat = tileMat(ART_PATHS.TILES.wall_top);
   const wallFaceMat = tileMat(ART_PATHS.TILES.wall_face);
   const wallBoxMats = [wallFaceMat, wallFaceMat, wallTopMat, wallFaceMat, wallFaceMat, wallFaceMat];
@@ -226,16 +247,13 @@ export function buildChapter1World(scene) {
         treeGroup.position.set(x, 0, z);
         const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 3.6), treeStandeeMat);
         plane.position.y = 1.68;
-        plane.castShadow = true;
+        attachPixelShadow(plane, ART_PATHS.TILES.tree, 0.22);
         treeGroup.add(plane);
         worldGroup.add(treeGroup);
         treeBillboards.push(treeGroup);
       } else if (ch === ',') {
         for (let b = 0; b < 3; b++) {
-          const tuft = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.95, 0.72),
-            bushStandeeMat
-          );
+          const tuft = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.72), bushStandeeMat);
           tuft.position.set(x + (b - 1) * 0.68, 0.32, z + ((b % 2) - 0.5) * 0.65);
           worldGroup.add(tuft);
           treeBillboards.push(tuft);
@@ -244,7 +262,7 @@ export function buildChapter1World(scene) {
     }
   }
 
-  // Shop stall at 'S' (x=3, y=3)
+  // Shop stall at 'S' (x=3, y=3) with warm HD-2D lantern point light
   const shopPos = gridToWorld(ZONE_1_PLACEMENTS.shopSpot.x, ZONE_1_PLACEMENTS.shopSpot.y);
   const shopGroup = new THREE.Group();
   shopGroup.position.set(shopPos.x, 0, shopPos.z);
@@ -253,10 +271,13 @@ export function buildChapter1World(scene) {
   stallDeck.receiveShadow = true;
   const stallStandee = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), stallStandeeMat);
   stallStandee.position.y = 1.55;
-  stallStandee.castShadow = true;
+  attachPixelShadow(stallStandee, ART_PATHS.TILES.stall, 0.22);
   const stallBillboard = new THREE.Group();
   stallBillboard.add(stallStandee);
-  shopGroup.add(stallDeck, stallBillboard);
+  const stallLight = new THREE.PointLight(0xfbbf24, 2.4, 14, 1.5);
+  stallLight.position.set(0, 2.5, 1.2);
+  localLights.push({ light: stallLight, base: 2.4 });
+  shopGroup.add(stallDeck, stallBillboard, stallLight);
   worldGroup.add(shopGroup);
 
   // Portal at 'P' (x=22, y=4)
@@ -265,7 +286,7 @@ export function buildChapter1World(scene) {
   portalGroup.position.set(portalPos.x, 0.1, portalPos.z);
   const portalRing = new THREE.Mesh(
     new THREE.TorusGeometry(1.05, 0.1, 8, 24),
-    flatMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.85 })
+    flatMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.9 })
   );
   portalRing.rotation.x = Math.PI / 2;
   portalRing.position.y = 0.12;
@@ -275,7 +296,10 @@ export function buildChapter1World(scene) {
   );
   portalBeam.position.y = 2.0;
   portalBeam.visible = false;
-  portalGroup.add(portalRing, portalBeam);
+  const portalLight = new THREE.PointLight(0x38bdf8, 1.8, 12, 1.6);
+  portalLight.position.set(0, 1.8, 0);
+  localLights.push({ light: portalLight, base: 1.8 });
+  portalGroup.add(portalRing, portalBeam, portalLight);
   worldGroup.add(portalGroup);
 
   // 4 HD-2D Power Plant Landmarks
@@ -288,10 +312,14 @@ export function buildChapter1World(scene) {
 
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.32, 0),
-      flatMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.9 })
+      flatMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.95 })
     );
     beacon.position.y = 5.9;
     mesh.add(beacon);
+
+    if (mesh.userData.localLight) {
+      localLights.push({ light: mesh.userData.localLight, base: mesh.userData.baseLightInt || 1.8 });
+    }
 
     mesh.traverse((o) => {
       if (o.isMesh) {
@@ -313,7 +341,7 @@ export function buildChapter1World(scene) {
     bushGroup.position.set(pos.x, 0, pos.z);
     const standee = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), bushStandeeMat);
     standee.position.y = 0.95;
-    standee.castShadow = true;
+    attachPixelShadow(standee, ART_PATHS.PROPS.bush, 0.22);
     bushGroup.add(standee);
     worldGroup.add(bushGroup);
     bushes.push({ id: b.id, gx: b.x, gy: b.y, x: pos.x, z: pos.z, mesh: bushGroup, cut: false });
@@ -327,7 +355,7 @@ export function buildChapter1World(scene) {
     chestGroup.position.set(pos.x, 0, pos.z);
     const standee = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.0), chestClosedMat);
     standee.position.y = 0.92;
-    standee.castShadow = true;
+    attachPixelShadow(standee, ART_PATHS.PROPS.chest_closed, 0.22);
     chestGroup.add(standee);
     worldGroup.add(chestGroup);
     chests.push({
@@ -343,6 +371,20 @@ export function buildChapter1World(scene) {
     });
   }
 
+  // HD-2D Atmospheric Dust Motes / Fireflies
+  const fireflies = [];
+  const moteGeo = new THREE.SphereGeometry(0.08, 6, 6);
+  const moteMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.72 });
+  for (let i = 0; i < 36; i++) {
+    const m = new THREE.Mesh(moteGeo, moteMat);
+    const bx = (Math.random() - 0.5) * MAP_W * TILE_SIZE * 0.85;
+    const bz = (Math.random() - 0.5) * MAP_H * TILE_SIZE * 0.85;
+    const by = 0.8 + Math.random() * 3.4;
+    m.position.set(bx, by, bz);
+    worldGroup.add(m);
+    fireflies.push({ mesh: m, bx, by, bz, phase: Math.random() * Math.PI * 2, spd: 0.6 + Math.random() * 0.8 });
+  }
+
   return {
     worldGroup,
     animatedObjects,
@@ -355,13 +397,14 @@ export function buildChapter1World(scene) {
     waterMat,
     waterTex0,
     waterTex1,
+    localLights,
+    fireflies,
     portal: { group: portalGroup, ring: portalRing, beam: portalBeam, x: portalPos.x, z: portalPos.z },
     shop: { group: shopGroup, x: shopPos.x, z: shopPos.z }
   };
 }
 
 export function animateWorld(worldRefs, time, dt, camYaw, { portalUnlocked, readLandmarks }) {
-  // Swap pixel-art water frames every 0.45s for authentic 16-bit ripple
   const waterFrame = Math.floor(time * 2.2) % 2;
   const targetTex = waterFrame === 0 ? worldRefs.waterTex0 : worldRefs.waterTex1;
   if (worldRefs.waterMat.map !== targetTex) {
@@ -373,7 +416,6 @@ export function animateWorld(worldRefs, time, dt, camYaw, { portalUnlocked, read
     water.mesh.position.y = -0.14 + Math.sin(time * 2.5 + water.phase) * 0.025;
   }
 
-  // Keep HD-2D standees oriented toward camera
   for (const tb of worldRefs.treeBillboards) {
     tb.rotation.y = camYaw;
   }
@@ -385,6 +427,12 @@ export function animateWorld(worldRefs, time, dt, camYaw, { portalUnlocked, read
   }
   for (const c of worldRefs.chests) {
     c.mesh.rotation.y = camYaw;
+  }
+
+  for (const f of worldRefs.fireflies) {
+    f.mesh.position.x = f.bx + Math.sin(time * f.spd + f.phase) * 1.1;
+    f.mesh.position.y = f.by + Math.sin(time * (f.spd * 1.4) + f.phase) * 0.45;
+    f.mesh.position.z = f.bz + Math.cos(time * f.spd + f.phase) * 1.1;
   }
 
   for (const lm of worldRefs.animatedObjects) {

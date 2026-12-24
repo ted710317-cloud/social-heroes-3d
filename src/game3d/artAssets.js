@@ -1,4 +1,4 @@
-// Chapter 1 HD-2D Pixel-Art Asset Manifest & Paper-Doll Compositor
+// Chapter 1 HD-2D Pixel-Art Asset Manifest, Paper-Doll Compositor & Alpha-Silhouette Depth Shadows
 import * as THREE from 'three';
 
 export const ART_PATHS = {
@@ -112,9 +112,9 @@ export const ART_PATHS = {
     boss_energy_golem: './assets/portraits/boss_energy_golem-portrait.png'
   },
   NPC_PORTRAITS: {
-    npc_supplier: './assets/portraits/npc_supplier-portrait.png',
-    npc_farmer: './assets/portraits/npc_farmer-portrait.png',
-    npc_guard: './assets/portraits/npc_guard-portrait.png'
+    npc_supplier: './assets/portraits/npc-supplier-portrait.png',
+    npc_farmer: './assets/portraits/npc-farmer-portrait.png',
+    npc_guard: './assets/portraits/npc-guard-portrait.png'
   },
   LANDMARKS: {
     lm_hydro: './assets/sprites/landmarks/lm_hydro.png',
@@ -181,17 +181,31 @@ export function createPixelStandeeMaterial(src, opts = {}) {
   return new THREE.MeshStandardMaterial({
     map: tex,
     transparent: true,
-    alphaTest: opts.alphaTest ?? 0.25,
+    alphaTest: opts.alphaTest ?? 0.22,
     side: THREE.DoubleSide,
-    roughness: 0.85,
+    roughness: 0.88,
     metalness: 0.0,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0
   });
 }
 
-// 5-Layer Paper-Doll Compositor returning 4 directional Three.js CanvasTextures
-export async function buildComposedHeroTextures(heroId, equipped = {}) {
+/**
+ * Ensures transparent pixel-art standees cast crisp pixel-silhouette shadows
+ * instead of solid rectangular card shadows.
+ */
+export function attachPixelShadow(mesh, textureOrSrc, alphaTest = 0.22) {
+  const map = typeof textureOrSrc === 'string' ? loadPixelTexture(textureOrSrc) : textureOrSrc;
+  mesh.castShadow = true;
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map,
+    alphaTest
+  });
+}
+
+// 5-Layer Paper-Doll Compositor (without static weapon so HD-2D articulated weapon swings freely!)
+export async function buildComposedHeroTextures(heroId, equipped = {}, { includeWeapon = false } = {}) {
   const size = 192;
   const bodyDirs = ART_PATHS.HERO_BODIES[heroId] || ART_PATHS.HERO_BODIES.zhen;
   const useNoCape = Boolean(equipped.cape && ART_PATHS.HERO_NOCAPE_BODIES[heroId]);
@@ -210,7 +224,7 @@ export async function buildComposedHeroTextures(heroId, equipped = {}) {
 
       const capeCfg = equipped.cape ? ART_PATHS.EQUIP_LAYERS[equipped.cape] : null;
       const headCfg = equipped.head ? ART_PATHS.EQUIP_LAYERS[equipped.head] : null;
-      const wpnCfg = equipped.weapon ? ART_PATHS.EQUIP_LAYERS[equipped.weapon] : null;
+      const wpnCfg = includeWeapon && equipped.weapon ? ART_PATHS.EQUIP_LAYERS[equipped.weapon] : null;
       const offCfg = equipped.offhand ? ART_PATHS.EQUIP_LAYERS[equipped.offhand] : null;
 
       const [capeImg, bodyImg, headImg, wpnImg, offImg] = await Promise.all([

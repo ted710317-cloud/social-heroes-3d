@@ -61,6 +61,7 @@ const el = {
   joystickBase: document.getElementById('joystickBase'),
   joystickKnob: document.getElementById('joystickKnob'),
   btnCamToggle: document.getElementById('btnCamToggle'),
+  btnLightPreset: document.getElementById('btnLightPreset'),
   btnCodex: document.getElementById('btnCodex'),
   btnShopHud: document.getElementById('btnShopHud'),
   btnSound: document.getElementById('btnSound'),
@@ -958,6 +959,13 @@ el.btnCamToggle.addEventListener('click', () => {
   el.btnCamToggle.textContent = next === 'chase' ? '🎥 追尾視角' : '🗺️ 俯視視角';
 });
 
+el.btnLightPreset.addEventListener('click', () => {
+  soundEngine.playCursor();
+  const p = engine.cycleLightingPreset();
+  el.btnLightPreset.textContent = p.label;
+  showToast(`🎨 已切換光影氛圍：${p.label}`);
+});
+
 el.btnCodex.addEventListener('click', openCodexModal);
 el.btnShopHud.addEventListener('click', openShopModal);
 
@@ -987,6 +995,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF' || e.code === 'Enter') engine.triggerNearestInteract();
   if (e.code === 'KeyC') el.btnCamToggle.click();
   if (e.code === 'KeyB') openShopModal();
+  if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(e.code)) {
+    const idx = Number(e.code.replace('Digit', '')) - 1;
+    const p = engine.setLightingPreset(idx);
+    el.btnLightPreset.textContent = p.label;
+    showToast(`🎨 光影氛圍：${p.label}`);
+  }
 });
 
 window.addEventListener('keyup', (e) => {

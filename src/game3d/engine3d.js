@@ -13,6 +13,7 @@ import {
 import { buildChapter1World, animateWorld, gridToWorld, worldToGrid } from './worldBuilder.js';
 import { createHeroMesh, animateHero, createNpcMesh, createMonsterMesh } from './characters.js';
 import { ART_PATHS, createPixelStandeeMaterial } from './artAssets.js';
+import { createHD2DComposer, LIGHTING_PRESETS } from './hd2dPost.js';
 
 export class Engine3D {
   constructor(canvas, callbacks) {
@@ -21,7 +22,7 @@ export class Engine3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x8fd3f4);
-    this.scene.fog = new THREE.FogExp2(0xbbe4f7, 0.0065);
+    this.scene.fog = new THREE.FogExp2(0xbde4f7, 0.006);
 
     this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 220);
 
@@ -31,11 +32,11 @@ export class Engine3D {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
 
     // Warm HD-2D Diorama Lighting
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.95);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.92);
+    this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(0xfff4d6, 1.55);
     this.sun.position.set(22, 34, 20);
@@ -70,6 +71,11 @@ export class Engine3D {
 
     // Build Chapter 1 World
     this.worldRefs = buildChapter1World(this.scene);
+
+    // HD-2D Post-Processing Composer (Bloom + Tilt-Shift DOF + Vignette + OutputPass)
+    this.hd2d = createHD2DComposer(this.renderer, this.scene, this.camera);
+    this.lightingIndex = 0;
+    this.setLightingPreset(0);
 
     // Player state
     const spawnPos = gridToWorld(ZONE_1_PLACEMENTS.spawn.x, ZONE_1_PLACEMENTS.spawn.y);
@@ -207,7 +213,34 @@ export class Engine3D {
 
   setCameraMode(mode) {
     this.cameraMode = mode;
+    if (this.hd2d?.tiltPass) {
+      this.hd2d.tiltPass.uniforms.uDofStrength.value = mode === 'overview' ? 0.0 : 1.0;
+    }
     return this.cameraMode;
+  }
+
+  setLightingPreset(idx) {
+    const safeIdx = ((idx % LIGHTING_PRESETS.length) + LIGHTING_PRESETS.length) % LIGHTING_PRESETS.length;
+    this.lightingIndex = safeIdx;
+    const p = LIGHTING_PRESETS[safeIdx];
+    this.scene.background.setHex(p.sky);
+    this.scene.fog.color.setHex(p.fog);
+    this.scene.fog.density = p.fogDensity;
+    this.hemi.color.setHex(p.hemiSky);
+    this.hemi.groundColor.setHex(p.hemiGround);
+    this.hemi.intensity = p.hemiInt;
+    this.sun.color.setHex(p.sunColor);
+    this.sun.intensity = p.sunInt;
+    if (this.hd2d?.bloomPass) this.hd2d.bloomPass.strength = p.bloomStrength;
+    if (this.hd2d?.tiltPass) this.hd2d.tiltPass.uniforms.uVignette.value = p.vignette;
+    for (const item of this.worldRefs.localLights || []) {
+      item.light.intensity = item.base * p.localLightMult;
+    }
+    return p;
+  }
+
+  cycleLightingPreset() {
+    return this.setLightingPreset(this.lightingIndex + 1);
   }
 
   bindEvents() {
@@ -215,6 +248,7 @@ export class Engine3D {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      if (this.hd2d) this.hd2d.setSize(window.innerWidth, window.innerHeight);
     };
     window.addEventListener('resize', this._onResize);
 
@@ -589,7 +623,7 @@ export class Engine3D {
       this.camera.position.set(Math.sin(angle) * 26, 15, Math.cos(angle) * 24);
       this.camera.lookAt(0, 1.5, 0);
       this.updateNpcs(clampedDt, angle);
-      this.renderer.render(this.scene, this.camera);
+      this.hd2d.composer.render();
       return;
     }
 
@@ -619,7 +653,7 @@ export class Engine3D {
     this.sun.target.position.copy(this.playerPos);
 
     this.callbacks.onNearestPrompt(this.getNearestInteractable());
-    this.renderer.render(this.scene, this.camera);
+    this.hd2d.composer.render();
   }
 
   updatePlayer(dt) {
