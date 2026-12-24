@@ -31,6 +31,11 @@ export const ART_PATHS = {
       right: './assets/sprites/heroes/zhen_nocape-right.png'
     }
   },
+  DQ_HERO_SHEETS: {
+    zhen: './assets/sprites/dq_heroes/zhen_sheet.png',
+    boy: './assets/sprites/dq_heroes/boy_sheet.png',
+    girl: './assets/sprites/dq_heroes/girl_sheet.png'
+  },
   EQUIP_LAYERS: {
     eq_wpn_bamboo_brush: {
       slot: 'weapon',
@@ -276,3 +281,76 @@ export async function buildComposedHeroTextures(heroId, equipped = {}, { include
 
   return dirTextures;
 }
+
+const dqFrameCache = new Map();
+
+/**
+ * Slices a 576x576 (3 cols x 3 rows, 192x192 each) DQ HD-2D chibi spritesheet
+ * into directional textures:
+ * - down:  { idle, stepA, stepB }
+ * - up:    { idle, stepA, stepB }
+ * - right: { idle, stepA, attack }
+ * - left:  mirrored { idle, stepA, attack }
+ */
+export async function buildDQHeroFrames(heroId) {
+  if (dqFrameCache.has(heroId)) return dqFrameCache.get(heroId);
+  const src = ART_PATHS.DQ_HERO_SHEETS[heroId] || ART_PATHS.DQ_HERO_SHEETS.boy;
+  const sheetImg = await loadImage(src);
+  if (!sheetImg) return null;
+
+  const size = 192;
+  function makeCellTex(col, row, mirror = false) {
+    const cvs = document.createElement('canvas');
+    cvs.width = size;
+    cvs.height = size;
+    const ctx = cvs.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    if (mirror) {
+      ctx.save();
+      ctx.translate(size, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sheetImg, col * size, row * size, size, size, 0, 0, size, size);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sheetImg, col * size, row * size, size, size, 0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const frames = {
+    down: {
+      idle: makeCellTex(0, 0),
+      stepA: makeCellTex(1, 0),
+      stepB: makeCellTex(2, 0),
+      attack: makeCellTex(1, 0)
+    },
+    up: {
+      idle: makeCellTex(0, 1),
+      stepA: makeCellTex(1, 1),
+      stepB: makeCellTex(2, 1),
+      attack: makeCellTex(1, 1)
+    },
+    right: {
+      idle: makeCellTex(0, 2),
+      stepA: makeCellTex(1, 2),
+      stepB: makeCellTex(0, 2),
+      attack: makeCellTex(2, 2)
+    },
+    left: {
+      idle: makeCellTex(0, 2, true),
+      stepA: makeCellTex(1, 2, true),
+      stepB: makeCellTex(0, 2, true),
+      attack: makeCellTex(2, 2, true)
+    }
+  };
+
+  dqFrameCache.set(heroId, frames);
+  return frames;
+}
+

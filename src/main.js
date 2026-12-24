@@ -390,6 +390,10 @@ function renderTitleModal() {
     `;
     btn.addEventListener('click', () => {
       soundEngine.playCursor();
+      const prevDefaultNames = new Set(HEROES.map((x) => x.fullName));
+      if (prevDefaultNames.has(el.playerNicknameInput.value.trim())) {
+        el.playerNicknameInput.value = h.fullName;
+      }
       state.heroId = h.id;
       state.stats = {
         pAtk: h.baseStats.pAtk + 1,
