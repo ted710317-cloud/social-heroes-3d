@@ -17,6 +17,30 @@ function createGroundShadow(radius = 0.72) {
   return shadow;
 }
 
+// Exact fist coordinates in tiltGroup local meters when billboard faces camera (camYaw=0 -> camera at -Z looking +Z):
+// Screen-left = +X, Screen-right = -X, Closer-to-camera (in front of sprite) = -Z, Farther (behind sprite) = +Z.
+// Note: when pressing D (moving screen-right, -X), rel < 0 so dir === 'left' (visual screen-right); pressing A gives dir === 'right' (visual screen-left).
+const HAND_ANCHORS = {
+  zhen: {
+    down: { x: 0.29, y: 0.78, z: -0.08, restZ: -0.36 },
+    up: { x: -0.41, y: 0.84, z: 0.08, restZ: 0.34 },
+    right: { x: 0.04, y: 0.76, z: -0.08, restZ: -0.72, atkX: 0.44, atkY: 0.88 },
+    left: { x: -0.04, y: 0.76, z: -0.08, restZ: 0.72, atkX: -0.44, atkY: 0.88 }
+  },
+  boy: {
+    down: { x: 0.39, y: 0.70, z: -0.08, restZ: -0.36 },
+    up: { x: -0.38, y: 0.69, z: 0.08, restZ: 0.34 },
+    right: { x: -0.04, y: 0.72, z: -0.08, restZ: -0.72, atkX: 0.48, atkY: 0.96 },
+    left: { x: 0.04, y: 0.72, z: -0.08, restZ: 0.72, atkX: -0.48, atkY: 0.96 }
+  },
+  girl: {
+    down: { x: 0.30, y: 0.75, z: -0.08, restZ: -0.36 },
+    up: { x: -0.26, y: 0.77, z: 0.08, restZ: 0.34 },
+    right: { x: 0.06, y: 0.74, z: -0.08, restZ: -0.72, atkX: 0.44, atkY: 0.89 },
+    left: { x: -0.06, y: 0.74, z: -0.08, restZ: 0.72, atkX: -0.44, atkY: 0.89 }
+  }
+};
+
 export function createHeroMesh(heroId = 'zhen', equipped = {}) {
   const root = new THREE.Group();
   root.add(createGroundShadow(0.76));
@@ -43,9 +67,9 @@ export function createHeroMesh(heroId = 'zhen', equipped = {}) {
   const tiltGroup = new THREE.Group();
   billboard.add(tiltGroup);
 
-  // 1. DQ I & II HD-2D Style 2-Head-Tall Multi-Frame Standee
+  // 1. DQ I & II HD-2D Style 2-Head-Tall Multi-Frame Standee (opaque alpha-cutout so it writes depth before silhouettePlane)
   const spriteMat = new THREE.MeshStandardMaterial({
-    transparent: true,
+    transparent: false,
     alphaTest: 0.22,
     side: THREE.DoubleSide,
     roughness: 0.82,
@@ -71,12 +95,12 @@ export function createHeroMesh(heroId = 'zhen', equipped = {}) {
   silhouettePlane.renderOrder = 5;
   tiltGroup.add(silhouettePlane);
 
-  // 3. Optional Offhand Dual-Auth Shield Floating Crest
+  // 3. Optional Offhand Dual-Auth Shield held in opposite fist
   let offhandShield = null;
   if (equipped.offhand === 'eq_off_shield') {
     const shieldTex = loadPixelTexture('./assets/sprites/equip/eq_off_shield-down.png');
     offhandShield = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.45, 1.45),
+      new THREE.PlaneGeometry(1.18, 1.18),
       new THREE.MeshStandardMaterial({
         map: shieldTex,
         transparent: true,
@@ -86,13 +110,13 @@ export function createHeroMesh(heroId = 'zhen', equipped = {}) {
         emissiveIntensity: 0.25
       })
     );
-    offhandShield.position.set(-0.55, 0.85, 0.22);
+    offhandShield.position.set(-0.34, 0.74, -0.08);
+    offhandShield.renderOrder = 6;
     tiltGroup.add(offhandShield);
   }
 
-  // 4. Articulated HD-2D Pixel Weapon Pivot (separate Z-depth + 3D swing arc!)
+  // 4. Articulated HD-2D Pixel Weapon Pivot — rendered AFTER silhouettePlane (renderOrder=6) so held weapon never self-triggers cyan occlusion
   const weaponArmPivot = new THREE.Group();
-  weaponArmPivot.position.set(0.56, 0.88, 0.22);
   tiltGroup.add(weaponArmPivot);
 
   const wpnKey = equipped.weapon && ART_PATHS.WEAPON_SWING[equipped.weapon] ? equipped.weapon : 'starter';
@@ -107,13 +131,15 @@ export function createHeroMesh(heroId = 'zhen', equipped = {}) {
     emissive: wpnKey === 'eq_wpn_ai_saber' ? 0x0284c7 : wpnKey === 'eq_wpn_star_wand' ? 0xdb2777 : 0x000000,
     emissiveIntensity: wpnKey === 'eq_wpn_ai_saber' || wpnKey === 'eq_wpn_star_wand' ? 0.55 : 0
   });
-  const weaponPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 1.36), wpnMat);
-  weaponPlane.position.set(0.3, 0.32, 0);
-  weaponPlane.rotation.z = -0.2;
+  // Weapon sprites are 128x128 vertical with grip/hilt aligned at y ≈ 108/128 (0.405m below plane center)
+  const weaponPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.18), wpnMat);
+  weaponPlane.position.set(0, 0.405, 0);
+  weaponPlane.renderOrder = 6;
   attachPixelShadow(weaponPlane, wpnTex, 0.2);
   weaponArmPivot.add(weaponPlane);
 
   const stateObj = {
+    heroId,
     billboard,
     tiltGroup,
     spritePlane,
@@ -129,6 +155,8 @@ export function createHeroMesh(heroId = 'zhen', equipped = {}) {
     flipTimer: 0
   };
   root.userData = stateObj;
+
+  updateWeaponAttachment(stateObj, 'down', false);
 
   buildDQHeroFrames(heroId).then((frames) => {
     stateObj.dqFrames = frames;
@@ -152,26 +180,23 @@ function applyHeroPose(u, dir, poseKey) {
   attachPixelShadow(u.spritePlane, tex, 0.22);
 }
 
-function updateWeaponAttachment(u, dir) {
-  if (dir === 'left') {
-    u.weaponArmPivot.position.set(-0.52, 0.86, 0.22);
-    u.weaponPlane.position.set(-0.28, 0.32, 0);
-    u.weaponPlane.scale.x = -1;
-    u.weaponPlane.rotation.z = 0.2;
-    if (u.offhandShield) u.offhandShield.position.set(0.45, 0.85, 0.22);
-  } else if (dir === 'up') {
-    u.weaponArmPivot.position.set(0.52, 0.86, -0.18);
-    u.weaponPlane.position.set(0.28, 0.32, 0);
-    u.weaponPlane.scale.x = 1;
-    u.weaponPlane.rotation.z = -0.2;
-    if (u.offhandShield) u.offhandShield.position.set(-0.45, 0.85, -0.18);
-  } else {
-    u.weaponArmPivot.position.set(0.54, 0.86, 0.22);
-    u.weaponPlane.position.set(0.28, 0.32, 0);
-    u.weaponPlane.scale.x = 1;
-    u.weaponPlane.rotation.z = -0.2;
-    if (u.offhandShield) u.offhandShield.position.set(-0.48, 0.85, 0.22);
+function updateWeaponAttachment(u, dir, isAttacking = false, isWalkingStep = false) {
+  const heroAnchors = HAND_ANCHORS[u.heroId] || HAND_ANCHORS.zhen;
+  const a = heroAnchors[dir] || heroAnchors.down;
+  const px = isAttacking && a.atkX !== undefined ? a.atkX : isWalkingStep && (dir === 'right' || dir === 'left') ? (dir === 'right' ? a.x + 0.24 : a.x - 0.24) : a.x;
+  const py = isAttacking && a.atkY !== undefined ? a.atkY : a.y;
+  const pz = isAttacking ? (dir === 'up' ? 0.16 : -0.16) : a.z;
+
+  u.weaponArmPivot.position.set(px, py, pz);
+  u.weaponPlane.scale.x = dir === 'right' ? -1 : 1;
+
+  if (u.offhandShield) {
+    if (dir === 'down') u.offhandShield.position.set(-a.x, a.y, -0.08);
+    else if (dir === 'up') u.offhandShield.position.set(-a.x, a.y, 0.08);
+    else if (dir === 'right') u.offhandShield.position.set(-0.22, a.y, -0.07);
+    else u.offhandShield.position.set(0.22, a.y, -0.07);
   }
+  return a;
 }
 
 function normalizeAngle(a) {
@@ -205,7 +230,6 @@ export function animateHero(
   if (dir !== u.currentDir) {
     u.currentDir = dir;
     u.flipTimer = 0.11;
-    updateWeaponAttachment(u, dir);
   }
 
   let flipAngle = 0;
@@ -216,10 +240,10 @@ export function animateHero(
 
   const moving = speed > 0.2;
   const stride = Math.sin(time * 14);
+  const isAttacking = slashTimer > 0;
 
-  // Select authentic multi-frame DQ HD-2D animation frame!
   let poseKey = 'idle';
-  if (slashTimer > 0) {
+  if (isAttacking) {
     poseKey = 'attack';
   } else if (moving) {
     const cycle = Math.floor(time * 7.5) % 4;
@@ -227,34 +251,47 @@ export function animateHero(
   }
   applyHeroPose(u, dir, poseKey);
 
-  // Subtle step bounce (much gentler now that legs actually animate!)
-  const bob = moving ? Math.abs(stride) * 0.06 : Math.sin(time * 2.8) * 0.018;
+  const anchor = updateWeaponAttachment(u, dir, isAttacking, poseKey === 'stepA');
+
+  const bob = moving ? Math.abs(stride) * 0.05 : Math.sin(time * 2.8) * 0.016;
   u.tiltGroup.position.y = bob;
 
-  if (slashTimer > 0) {
+  if (isAttacking) {
     const p = 1 - slashTimer / 0.28;
     const sweep = Math.sin(p * Math.PI);
-    u.tiltGroup.rotation.x = sweep * 0.16;
-    u.tiltGroup.rotation.y = flipAngle + (dir === 'left' ? -sweep * 0.28 : sweep * 0.28);
-    u.tiltGroup.scale.set(1 + sweep * 0.06, 1 - sweep * 0.05, 1);
+    u.tiltGroup.rotation.x = sweep * 0.15;
+    u.tiltGroup.rotation.y = flipAngle + (dir === 'left' ? sweep * 0.22 : -sweep * 0.22);
+    u.tiltGroup.scale.set(1 + sweep * 0.05, 1 - sweep * 0.04, 1);
 
-    // Real-time 3D HD-2D weapon cleave arc
-    u.weaponArmPivot.rotation.x = Math.PI / 2.3;
-    if (dir === 'left') {
-      u.weaponArmPivot.rotation.y = -1.5 + p * 3.1;
+    // Real-time 3D HD-2D weapon cleave pivoting in FRONT of the hero toward the target!
+    if (dir === 'up') {
+      u.weaponArmPivot.rotation.x = Math.PI / 2.4;
+      u.weaponArmPivot.rotation.y = 1.4 - p * 2.9;
+      u.weaponArmPivot.rotation.z = anchor.restZ * (1 - p);
+    } else if (dir === 'right') {
+      // Visual screen-LEFT (+X)
+      u.weaponArmPivot.rotation.x = -0.45;
+      u.weaponArmPivot.rotation.y = 0;
+      u.weaponArmPivot.rotation.z = 0.4 - p * 2.5;
+    } else if (dir === 'left') {
+      // Visual screen-RIGHT (-X)
+      u.weaponArmPivot.rotation.x = -0.45;
+      u.weaponArmPivot.rotation.y = 0;
+      u.weaponArmPivot.rotation.z = -0.4 + p * 2.5;
     } else {
-      u.weaponArmPivot.rotation.y = 1.5 - p * 3.1;
+      u.weaponArmPivot.rotation.x = -Math.PI / 2.8;
+      u.weaponArmPivot.rotation.y = -1.4 + p * 2.9;
+      u.weaponArmPivot.rotation.z = anchor.restZ * (1 - p);
     }
-    u.weaponArmPivot.rotation.z = -0.35 * (1 - p);
   } else {
-    u.tiltGroup.rotation.x = moving ? 0.05 : 0;
+    u.tiltGroup.rotation.x = moving ? 0.04 : 0;
     u.tiltGroup.rotation.y = flipAngle;
     u.tiltGroup.rotation.z = 0;
     u.tiltGroup.scale.set(1, 1, 1);
 
     u.weaponArmPivot.rotation.x = moving ? stride * 0.26 : Math.sin(time * 2.8) * 0.05;
     u.weaponArmPivot.rotation.y = 0;
-    u.weaponArmPivot.rotation.z = 0;
+    u.weaponArmPivot.rotation.z = anchor.restZ + (moving ? stride * 0.08 : 0);
   }
 
   heroMesh.visible = hurtFlash ? Math.floor(time * 18) % 2 === 0 : true;
